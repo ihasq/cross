@@ -23,7 +23,12 @@ if [[ -x "${cross_bin%/*}/xpra-cross" ]]; then
   "$cross_bin" /bin/sh -eu -c '
     test -f /etc/cross-xpra-enabled
     command -v xpra >/dev/null
+    test "$(command -v xpra-cross)" = /usr/local/bin/xpra-cross
     command -v vlc >/dev/null
+    test -f /usr/share/xpra/www/index.html
+    grep -q "def map_all_keynames" \
+      /usr/lib/python*/site-packages/xpra/x11/server/keyboard_config.py
+    xpra-cross --help >/dev/null
     test "$XDG_RUNTIME_DIR" = "/run/user/$(id -u)"
     test -w "$XDG_RUNTIME_DIR"
   '

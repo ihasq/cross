@@ -13,15 +13,17 @@ access. OpenRC is installed for conventional service scripts, but it is not PID
 Network routes and listening ports use the host network namespace. A service
 bound to non-loopback addresses may be reachable from the same networks as the
 Chromebook. DNS follows host changes through a watcher. ChromeOS PAC settings,
-enterprise trust stores, clipboard, notifications, SSH/GPG agent sockets, and
-file associations other than `xdg-open` are not automatically bridged.
+enterprise trust stores, SSH/GPG agent sockets, and file associations other
+than `xdg-open` are not automatically bridged. Clipboard and notifications are
+available only through the optional Xpra HTML5 session and remain subject to
+browser permissions and upstream compatibility.
 
-The optional `xpra-cross` wrapper requires a native Xpra client on the ChromeOS
-host. It is an SSH-destination convenience layer, not an Xpra client build or a
-ChromeOS display-server integration. Its server side uses the Xpra version in
-the supported Alpine branch; client/server interoperability, codecs, hardware
-acceleration, audio forwarding, and GUI application behavior remain subject to
-their upstream compatibility constraints.
+The optional `xpra-cross` command runs inside Alpine and uses the packaged Xpra
+HTML5 client in the ChromeOS browser. It does not require a native Xpra client
+on ChromeOS. The Xpra server and HTML5 client versions come from the supported
+Alpine branch; codecs, hardware acceleration, audio forwarding, browser APIs,
+and GUI application behavior remain subject to their upstream compatibility
+constraints.
 
 The Debian experimental glibc files provide a limited runtime aid, not ABI
 compatibility for every GNU/Linux binary. Programs may require other Debian

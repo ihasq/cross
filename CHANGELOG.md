@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-29.79
+
+- Reworked `xpra-cross` as an Alpine-side Xpra HTML5 session manager which
+  opens its loopback-only canvas in the ChromeOS browser.
+- Added `start`, `stop`, `restart`, `status`, `url`, and `log` controls, with
+  `xpra-cross start --start=vlc` as the primary launch form.
+- Added the Alpine HTML5 client package and Xpra 6.4 keyboard compatibility,
+  and removed the native-host-Xpra and SSH `_proxy` design.
+
 ## 2026-11-29.78
 
 - Prevented command substitution in the generated Cross session when the Xpra

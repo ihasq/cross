@@ -84,7 +84,7 @@ Cross installs Alpine 3.24 packages with apk signature verification, including:
 - Common development headers and libraries
 - A limited Debian experimental glibc runtime aid
 - An `xdg-open` bridge to the ChromeOS URL handler
-- Optionally, an Xpra server, VLC GUI, and the `xpra-cross` host wrapper
+- Optionally, an Xpra HTML5 server, VLC GUI, and `xpra-cross` session manager
 
 The Alpine minirootfs SHA-256 digest is pinned in the reviewed installer.
 Debian `Packages.xz` is checked against a cryptographically verified
@@ -116,24 +116,28 @@ all wrappers without uninstalling the environment.
 
 ### Optional Xpra integration
 
-When selected during setup, `xpra-cross` inserts Cross's loopback SSH target,
-private key, pinned host key, and SSH port automatically:
+When selected during setup, `xpra-cross` is installed inside Alpine. It starts
+an Xpra session with its HTML5 client on a loopback-only port and asks ChromeOS
+to open the canvas in Chrome:
 
 ```bash
+cross
 xpra-cross start --start=vlc
-xpra-cross attach
+xpra-cross status
+xpra-cross url
+xpra-cross log 120
 xpra-cross stop
 ```
 
-This is equivalent to supplying Cross's SSH destination to a normal Xpra
-command. A native Xpra client must also be installed on the ChromeOS host and
-available as `xpra`; set `XPRA_BIN=/absolute/path/to/xpra` when it is installed
-elsewhere. The server-side Xpra and VLC packages live inside Alpine. Xpra uses
-the existing localhost-only Cross SSH service and does not open another TCP
-listener.
+The default canvas is `http://127.0.0.1:32223/` on X display `:100`.
+`XPRA_CROSS_PORT` and `XPRA_CROSS_DISPLAY` can override those values. The TCP
+listener is bound only to IPv4 loopback, so it is reachable by the shared
+ChromeOS browser but not directly from the LAN. Other local processes can still
+connect; loopback is not an authentication boundary.
 
-The wrapper owns the destination argument. Pass Xpra options after the command,
-as in `xpra-cross start --start=vlc`; do not add another SSH URI.
+The host-side command of the same name is only a convenience forwarder into
+Alpine, so `xpra-cross start --start=vlc` also works after leaving the Cross
+shell. No native ChromeOS Xpra client is required.
 
 ### Package management
 
@@ -178,7 +182,9 @@ authorization boundary.
 
 `LANG`, `LC_*`, `TZ` and common HTTP proxy variables are forwarded through SSH.
 Timezone files are copied during setup. SSH/GPG agent sockets, enterprise CA
-stores, PAC settings, clipboard and notifications are not bridged.
+stores and PAC settings are not bridged. The normal Cross shell does not bridge
+clipboard or notifications; the optional Xpra HTML5 session can expose those
+features subject to Chrome permissions.
 
 DNS is copied from ChromeOS at startup and watched for changes while the service
 runs. Routes, VPN interfaces and listening ports use the host network namespace.
@@ -278,8 +284,15 @@ Crosh command
 sshd accepts only the generated key, binds IPv4 loopback, pins its host key and
 disables forwarding, tunnels, user rc files and password authentication. These
 restrictions protect the transport; they do not turn the chroot into a sandbox.
-If optional Xpra support is enabled, the forced session also accepts Xpra's
-`_proxy` SSH command over standard input/output for the same authenticated key.
+If optional Xpra support is enabled, its HTML5 endpoint uses a separate
+loopback-only port. It does not broaden the SSH forced-command protocol.
+
+```text
+Chrome at http://127.0.0.1:32223
+  -> loopback-only Xpra HTTP/WebSocket server inside Alpine
+  -> virtual X11 display :100
+  -> VLC or another command supplied with --start
+```
 
 ## Installation layout
 

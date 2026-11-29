@@ -18,7 +18,7 @@
 set -Eeuo pipefail
 umask 022
 
-SCRIPT_VERSION="2026-11-29.78-xpra-dns-fixes"
+SCRIPT_VERSION="2026-11-29.79-xpra-html5"
 ALPINE_VERSION="3.24.4"
 ALPINE_BRANCH="v3.24"
 APK_COMPAT_BRANCH="v3.22"
@@ -160,12 +160,12 @@ prompt_xpra_cross_install() {
 Optional Xpra integration
 =========================
 
-xpra-cross supplies the Cross SSH destination automatically, so an Xpra client
-installed on the ChromeOS host can use commands such as:
+xpra-cross runs inside Alpine, serves an Xpra HTML5 canvas on loopback, and
+opens that canvas in the ChromeOS browser. For example:
 
   xpra-cross start --start=vlc
 
-Enabling it installs the Xpra server, VLC GUI, and their Alpine dependencies.
+Enabling it installs the Xpra server, HTML5 client, VLC GUI, and dependencies.
 XPRA_PROMPT
   while :; do
     printf '\nInstall optional xpra-cross integration? [y/N]: ' >/dev/tty
@@ -1007,7 +1007,7 @@ install_alpine_packages() {
   )
   if (( INSTALL_XPRA_CROSS )); then
     required+=(
-      xpra py3-gst gstreamer gst-plugins-base gst-plugins-good
+      xpra xpra-webclient py3-gst gstreamer gst-plugins-base gst-plugins-good
       xkeyboard-config xauth pulseaudio pulseaudio-utils dbus-x11
       shared-mime-info vlc vlc-qt xterm font-dejavu
     )
@@ -1306,8 +1306,8 @@ remove_legacy_gui_components() {
   )
   if (( INSTALL_XPRA_CROSS )); then
     # Retire packages that belonged only to the removed browser-desktop stack;
-    # keep the smaller native Xpra/VLC set requested above.
-    legacy_packages=(xpra-webclient gimp pcmanfm gvfs mousepad ristretto mupdf-x11)
+    # keep the Xpra HTML5/VLC set requested above.
+    legacy_packages=(gimp pcmanfm gvfs mousepad ristretto mupdf-x11)
   fi
   for package in "${legacy_packages[@]}"; do
     if apk_chroot info -e "$package" >/dev/null 2>&1; then
@@ -1342,14 +1342,290 @@ remove_legacy_gui_components() {
 configure_xpra_cross() {
   if (( INSTALL_XPRA_CROSS )); then
     info "Configuring optional xpra-cross integration"
+    sudo mkdir -p "$CROSS_ROOT/tmp/.X11-unix"
+    sudo chown root:root "$CROSS_ROOT/tmp/.X11-unix"
+    sudo chmod 1777 "$CROSS_ROOT/tmp/.X11-unix"
     printf '%s\n' "$SCRIPT_VERSION" | sudo tee \
       "$CROSS_ROOT/etc/cross-xpra-enabled" >/dev/null
     sudo chown root:root "$CROSS_ROOT/etc/cross-xpra-enabled"
     sudo chmod 0644 "$CROSS_ROOT/etc/cross-xpra-enabled"
+    cat <<'XPRA_CROSS_SERVER' | sudo tee "$CROSS_ROOT/usr/local/bin/xpra-cross" >/dev/null
+#!/bin/bash
+set -Eeuo pipefail
+
+DISPLAY_NUMBER="${XPRA_CROSS_DISPLAY:-100}"
+HTTP_PORT="${XPRA_CROSS_PORT:-32223}"
+URL="http://127.0.0.1:$HTTP_PORT/"
+STATE_DIR="$HOME/.local/state/xpra-cross"
+RUNTIME_BASE="${XDG_RUNTIME_DIR:-/tmp/xpra-cross-$(id -u)}"
+SOCKET_DIR="$RUNTIME_BASE/xpra-cross"
+PID_FILE="$STATE_DIR/xpra.pid"
+LOG_FILE="$STATE_DIR/xpra.log"
+
+export XDG_RUNTIME_DIR="$RUNTIME_BASE"
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export QT_QPA_PLATFORM=xcb
+export GDK_BACKEND=x11
+export SDL_VIDEODRIVER=x11
+export QT_X11_NO_MITSHM=1
+export LIBGL_ALWAYS_SOFTWARE=1
+unset LD_PRELOAD DISPLAY XAUTHORITY
+
+info() { printf 'xpra-cross: %s\n' "$*"; }
+warn() { printf 'xpra-cross: WARN: %s\n' "$*" >&2; }
+die()  { printf 'xpra-cross: ERROR: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'USAGE'
+usage: xpra-cross {start|stop|restart|status|url|log [lines]} [XPRA_OPTION ...]
+
+Examples:
+  xpra-cross start --start=vlc
+  xpra-cross restart --start=xterm
+  xpra-cross url
+  xpra-cross log 120
+
+The HTML5 session listens only on 127.0.0.1 and opens in the ChromeOS browser.
+XPRA_CROSS_PORT and XPRA_CROSS_DISPLAY override the default port and display.
+USAGE
+}
+
+validate_settings() {
+  [[ "$DISPLAY_NUMBER" =~ ^[0-9]+$ ]] \
+    || die "XPRA_CROSS_DISPLAY must be a non-negative integer"
+  [[ "$HTTP_PORT" =~ ^[0-9]+$ ]] \
+    && (( HTTP_PORT >= 1024 && HTTP_PORT <= 65535 )) \
+    || die "XPRA_CROSS_PORT must be 1024..65535"
+}
+
+prepare() {
+  mkdir -p "$STATE_DIR" "$SOCKET_DIR" "$XDG_CONFIG_HOME" \
+    "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
+  chmod 0700 "$STATE_DIR" "$SOCKET_DIR"
+}
+
+validate_start_options() {
+  local option
+  for option in "$@"; do
+    case "$option" in
+      --bind*|--*-auth*|--auth*|--html*|--socket-dir*|--socket-dirs*|\
+      --pidfile*|--log-dir*|--log-file*|--daemon*)
+        die "Xpra option is managed by xpra-cross: $option"
+        ;;
+    esac
+  done
+}
+
+valid_pid() {
+  local pid state command_line
+  [[ -r "$PID_FILE" ]] || return 1
+  read -r pid < "$PID_FILE" || return 1
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  state="$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null || true)"
+  [[ -n "$state" && "$state" != Z ]] || return 1
+  command_line="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
+  [[ "$command_line" == *xpra* ]] || return 1
+  printf '%s\n' "$pid"
+}
+
+open_browser() {
+  if ! /usr/local/bin/xdg-open "$URL"; then
+    warn "ChromeOS did not open the browser; open $URL manually"
+    return 1
+  fi
+}
+
+wait_ready() {
+  local attempt pid
+  for ((attempt=1; attempt<=300; attempt++)); do
+    if pid="$(valid_pid 2>/dev/null)" \
+        && /usr/bin/curl --silent --fail --max-time 1 "$URL" >/dev/null; then
+      info "running (pid $pid, $URL)"
+      return 0
+    fi
+    sleep 0.1
+  done
+  [[ ! -r "$LOG_FILE" ]] || tail -n 100 "$LOG_FILE" >&2
+  die "Xpra HTML5 session did not become ready on $URL"
+}
+
+start_session() {
+  local pid
+  validate_start_options "$@"
+  prepare
+  if pid="$(valid_pid 2>/dev/null)"; then
+    info "already running (pid $pid, $URL)"
+    open_browser || true
+    return 0
+  fi
+  rm -f "$PID_FILE"
+  [[ -x /usr/bin/xpra ]] || die "Xpra is not installed; rerun cross.sh and select xpra-cross"
+  [[ -f /usr/share/xpra/www/index.html ]] \
+    || die "Xpra HTML5 client is missing; rerun cross.sh and select xpra-cross"
+  info "starting display :$DISPLAY_NUMBER on $URL"
+  PULSE_RUNTIME_PATH="$SOCKET_DIR/pulse" \
+    /usr/bin/xpra start ":$DISPLAY_NUMBER" \
+      --daemon=yes \
+      --bind-tcp="127.0.0.1:$HTTP_PORT" \
+      --tcp-auth=none \
+      --html=/usr/share/xpra/www \
+      --socket-dir="$SOCKET_DIR" \
+      --socket-dirs="$SOCKET_DIR" \
+      --pidfile="$PID_FILE" \
+      --log-dir="$STATE_DIR" \
+      --log-file=xpra.log \
+      --session-name=xpra-cross \
+      --mdns=no \
+      --systemd-run=no \
+      --ssh-upgrade=no \
+      --opengl=no \
+      --dbus=yes \
+      --clipboard=yes \
+      --file-transfer=yes \
+      --open-files=no \
+      --open-url=no \
+      --printing=no \
+      --webcam=no \
+      --audio=yes \
+      --pulseaudio=yes \
+      --audio-source=pulse \
+      --speaker=on \
+      --microphone=disabled \
+      --start-new-commands=yes \
+      --resize-display=yes \
+      --sharing=no \
+      --exit-with-client=no \
+      --exit-with-children=no \
+      --terminate-children=yes \
+      --notifications=yes \
+      "$@"
+  wait_ready
+  open_browser || true
+  printf '%s\n' "$URL"
+}
+
+stop_session() {
+  local pid="" attempt
+  prepare
+  pid="$(valid_pid 2>/dev/null || true)"
+  if [[ -z "$pid" ]]; then
+    rm -f "$PID_FILE"
+    info "stopped"
+    return 0
+  fi
+  /usr/bin/xpra stop ":$DISPLAY_NUMBER" --socket-dir="$SOCKET_DIR" \
+    >/dev/null 2>&1 || kill -TERM "$pid" 2>/dev/null || true
+  for ((attempt=1; attempt<=100; attempt++)); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    warn "Xpra did not stop cleanly; terminating pid $pid"
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  rm -f "$PID_FILE"
+  info "stopped"
+}
+
+status_session() {
+  local pid
+  if pid="$(valid_pid 2>/dev/null)"; then
+    info "running (pid $pid, $URL)"
+  else
+    info "stopped"
+    return 3
+  fi
+}
+
+validate_settings
+case "${1:-}" in
+  start) shift; start_session "$@" ;;
+  stop) shift; (( $# == 0 )) || die "stop does not accept Xpra options"; stop_session ;;
+  restart) shift; stop_session; start_session "$@" ;;
+  status) shift; (( $# == 0 )) || die "status does not accept arguments"; status_session ;;
+  url) shift; (( $# == 0 )) || die "url does not accept arguments"; printf '%s\n' "$URL" ;;
+  log)
+    shift
+    lines="${1:-80}"
+    [[ "$lines" =~ ^[0-9]+$ ]] || die "log lines must be a non-negative integer"
+    [[ -r "$LOG_FILE" ]] || die "log is not available: $LOG_FILE"
+    tail -n "$lines" "$LOG_FILE"
+    ;;
+  -h|--help|help) usage ;;
+  '') usage >&2; exit 2 ;;
+  *) die "unknown command: $1" ;;
+esac
+XPRA_CROSS_SERVER
+    sudo chown root:root "$CROSS_ROOT/usr/local/bin/xpra-cross"
+    sudo chmod 0755 "$CROSS_ROOT/usr/local/bin/xpra-cross"
   else
     sudo rm -f "$CROSS_ROOT/etc/cross-xpra-enabled"
+    sudo rm -f "$CROSS_ROOT/usr/local/bin/xpra-cross"
     rm -f "$CROSS_BIN/xpra-cross"
   fi
+}
+
+configure_xpra_keyboard_compat() {
+  (( INSTALL_XPRA_CROSS )) || return 0
+  info "Configuring Xpra 6.4 HTML5 keyboard compatibility"
+  sudo "$CHROOT_BIN" "$CROSS_ROOT" /usr/bin/python3 - <<'PYTHON_XPRA_KEYBOARD'
+from pathlib import Path
+
+matches = list(Path("/usr/lib").glob(
+    "python*/site-packages/xpra/x11/server/keyboard_config.py"
+))
+if len(matches) != 1:
+    raise SystemExit(
+        f"expected one Xpra keyboard_config.py, found {len(matches)}: {matches}"
+    )
+
+path = matches[0]
+source = path.read_text(encoding="utf-8")
+if "def map_all_keynames(self)" in source:
+    raise SystemExit(0)
+
+init_needle = "        self.keyval_mappings = {}\n\n        self.compute_modifiers(True)"
+if source.count(init_needle) != 1:
+    raise SystemExit("Xpra keyboard initializer has an unexpected layout")
+source = source.replace(
+    init_needle,
+    "        self.keyval_mappings = {}\n\n"
+    "        # Cross backport of Xpra aa0e76a for legacy HTML5 clients.\n"
+    "        with xlog:\n"
+    "            self.map_all_keynames()\n"
+    "        self.compute_modifiers(True)",
+)
+
+legacy_call = "self.add_gtk_keynames()"
+if source.count(legacy_call) != 3:
+    raise SystemExit("Xpra keymap call sites have an unexpected layout")
+source = source.replace(legacy_call, "self.map_all_keynames()")
+
+method_needle = "    def add_gtk_keynames(self) -> None:\n"
+if source.count(method_needle) != 1:
+    raise SystemExit("Xpra keyboard helper insertion point was not found")
+method = '''    def map_all_keynames(self) -> None:
+        # Populate translations before legacy HTML5 clients send key events.
+        keycode_to_keynames = get_keycode_mappings()
+        default_for_keyname: dict[str, tuple[str | int, int]] = {}
+        for keycode, keynames in keycode_to_keynames.items():
+            for index, keyname in enumerate(keynames):
+                self.keycode_translation[(keyname, index)] = keycode
+                current = default_for_keyname.get(keyname)
+                if current is None or current[1] > index:
+                    default_for_keyname[keyname] = (keycode, index)
+        for keyname, current in default_for_keyname.items():
+            if not self.keycode_translation.get(keyname):
+                self.keycode_translation[keyname] = current[0]
+
+'''
+source = source.replace(method_needle, method + method_needle)
+compile(source, str(path), "exec")
+path.write_text(source, encoding="utf-8")
+PYTHON_XPRA_KEYBOARD
 }
 
 configure_xdg_open() {
@@ -1588,19 +1864,6 @@ safe_cd() {
 if [[ -z "\${SSH_ORIGINAL_COMMAND:-}" ]]; then
   cd -- "\$HOME"
   exec /bin/bash -l
-fi
-
-# Xpra's OpenSSH transport sends a small shell probe which eventually runs an
-# xpra _proxy subcommand over stdin/stdout. It is accepted only when the
-# optional integration is installed. The same private key already permits
-# arbitrary Alpine commands through the cross-session-v1 protocol below.
-if [[ -f /etc/cross-xpra-enabled ]]; then
-  case "\$SSH_ORIGINAL_COMMAND" in
-    xpra\ _proxy*|/usr/bin/xpra\ _proxy*|sh\ -c\ *xpra*_proxy*|/bin/sh\ -c\ *xpra*_proxy*)
-      cd -- "\$HOME"
-      exec /bin/sh -c "\$SSH_ORIGINAL_COMMAND"
-      ;;
-  esac
 fi
 
 eval "set -- \$SSH_ORIGINAL_COMMAND"
@@ -2485,69 +2748,11 @@ CLIENT
 
   if (( INSTALL_XPRA_CROSS )); then
     cat > "$CROSS_BIN/xpra-cross" <<'XPRA_CROSS'
-#!/bin/bash
-set -Eeuo pipefail
+#!/bin/sh
+set -eu
 
 SELF_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-PREFIX="$(dirname -- "$SELF_DIR")"
-CONFIG="$PREFIX/etc/cross.conf"
-SSH_CONFIG="$PREFIX/etc/ssh/config"
-[[ -r "$CONFIG" ]] || { echo "xpra-cross: missing $CONFIG; rerun cross.sh" >&2; exit 1; }
-# shellcheck disable=SC1090
-. "$CONFIG"
-
-find_xpra_client() {
-  local candidate
-  if [[ -n "${XPRA_BIN:-}" ]]; then
-    [[ -x "$XPRA_BIN" ]] \
-      || { echo "xpra-cross: XPRA_BIN is not executable: $XPRA_BIN" >&2; return 1; }
-    printf '%s\n' "$XPRA_BIN"
-    return 0
-  fi
-  for candidate in /usr/bin/xpra /usr/local/bin/xpra /opt/bin/xpra; do
-    [[ -x "$candidate" ]] || continue
-    printf '%s\n' "$candidate"
-    return 0
-  done
-  candidate="$(command -v xpra 2>/dev/null || true)"
-  [[ -n "$candidate" && -x "$candidate" ]] || return 1
-  printf '%s\n' "$candidate"
-}
-
-usage() {
-  cat <<'USAGE'
-usage: xpra-cross COMMAND [XPRA_OPTION ...]
-
-Examples:
-  xpra-cross start --start=vlc
-  xpra-cross attach
-  xpra-cross stop
-
-The Cross SSH destination and pinned SSH client configuration are added
-automatically. Set XPRA_BIN to select a non-standard local Xpra client.
-USAGE
-}
-
-case "${1:-}" in
-  -h|--help) usage; exit 0 ;;
-  '') usage >&2; exit 2 ;;
-esac
-
-xpra_bin="$(find_xpra_client)" || {
-  echo 'xpra-cross: a native Xpra client is required on the ChromeOS host' >&2
-  echo 'xpra-cross: install it, or set XPRA_BIN=/absolute/path/to/xpra' >&2
-  exit 127
-}
-[[ -x "$HOST_SSH_BIN" ]] \
-  || { echo "xpra-cross: host ssh unavailable: $HOST_SSH_BIN" >&2; exit 1; }
-[[ -r "$SSH_CONFIG" ]] \
-  || { echo "xpra-cross: missing SSH client configuration" >&2; exit 1; }
-
-command_name=$1
-shift
-ssh_command="$HOST_SSH_BIN -F $SSH_CONFIG"
-exec "$xpra_bin" "$command_name" 'ssh://chronos@cross-local/' \
-  "--ssh=$ssh_command" '--remote-xpra=/usr/bin/xpra' "$@"
+exec "$SELF_DIR/cross" /usr/local/bin/xpra-cross "$@"
 XPRA_CROSS
     chmod 0755 "$CROSS_BIN/xpra-cross"
   else
@@ -2875,8 +3080,13 @@ validate() {
     "$CROSS_BIN/cross" /bin/sh -c '
       test -f /etc/cross-xpra-enabled
       command -v xpra >/dev/null
+      test "$(command -v xpra-cross)" = /usr/local/bin/xpra-cross
       command -v vlc >/dev/null
       command -v xterm >/dev/null
+      test -f /usr/share/xpra/www/index.html
+      grep -q "def map_all_keynames" \
+        /usr/lib/python*/site-packages/xpra/x11/server/keyboard_config.py
+      xpra-cross --help >/dev/null
       test "$XDG_RUNTIME_DIR" = "/run/user/$(id -u)"
       test -d "$XDG_RUNTIME_DIR"
       test -w "$XDG_RUNTIME_DIR"
@@ -2885,7 +3095,7 @@ validate() {
     [[ ! -e "$CROSS_BIN/xpra-cross" ]] || die "xpra-cross wrapper was not removed"
     "$CROSS_BIN/cross" /bin/sh -c '
       test ! -e /etc/cross-xpra-enabled
-      for cli in xpra vlc xterm; do
+      for cli in xpra xpra-cross vlc xterm; do
         ! command -v "$cli" >/dev/null 2>&1 || exit 1
       done
     '
@@ -2954,6 +3164,7 @@ main() {
   configure_base_runtime
   remove_legacy_gui_components
   configure_xpra_cross
+  configure_xpra_keyboard_compat
   install_glibc_runtime
   configure_chronos_user
   configure_cross_sudo

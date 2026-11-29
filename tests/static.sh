@@ -15,7 +15,7 @@ bash -n "$script"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
-for marker in SERVICE CLIENT SESSION XPRA_CROSS XDG_OPEN BOOT_HELPER; do
+for marker in SERVICE CLIENT SESSION XPRA_CROSS XPRA_CROSS_SERVER XDG_OPEN BOOT_HELPER; do
   awk -v quoted="<<'${marker}'" -v expanding="<<${marker}" -v end="$marker" '
     index($0, quoted) || index($0, expanding) { emit=1; next }
     emit && $0 == end { exit }
@@ -44,31 +44,41 @@ must_have 'CREATE_PRE_UPDATE_ROLLBACK=1' "$script"
 must_have 'sudo chown "$HOST_UID:$HOST_GID" "$log_file"' "$tmp/SERVICE.sh"
 must_have 'DNS watcher failed to start; inspect $log_file' "$tmp/SERVICE.sh"
 must_have "cat > \"\$CROSS_BIN/xpra-cross\" <<'XPRA_CROSS'" "$script"
-must_have "'ssh://chronos@cross-local/'" "$script"
+must_have 'exec "$SELF_DIR/cross" /usr/local/bin/xpra-cross "$@"' "$tmp/XPRA_CROSS.sh"
+must_have '--bind-tcp="127.0.0.1:$HTTP_PORT"' "$tmp/XPRA_CROSS_SERVER.sh"
+must_have '--tcp-auth=none' "$tmp/XPRA_CROSS_SERVER.sh"
+must_have 'Xpra option is managed by xpra-cross' "$tmp/XPRA_CROSS_SERVER.sh"
+must_have '/usr/local/bin/xdg-open "$URL"' "$tmp/XPRA_CROSS_SERVER.sh"
+must_have '--html=/usr/share/xpra/www' "$tmp/XPRA_CROSS_SERVER.sh"
 must_have '/etc/cross-xpra-enabled' "$script"
+must_not_have 'ssh://chronos@cross-local/' "$script"
+must_not_have 'native Xpra client is required' "$script"
 must_not_have '--remove_rootfs_verification' "$script"
 must_not_have 'apk_chroot() { sudo "$CHROOT_BIN" "$CROSS_ROOT" /sbin/apk.static' "$script"
 must_not_have 'curl https://cross-sh.pages.dev/cross.sh | bash' "$readme"
 
 xpra_prefix="$tmp/xpra-prefix"
-mkdir -p "$xpra_prefix/bin" "$xpra_prefix/etc/ssh"
+mkdir -p "$xpra_prefix/bin"
 cp "$tmp/XPRA_CROSS.sh" "$xpra_prefix/bin/xpra-cross"
 chmod 0755 "$xpra_prefix/bin/xpra-cross"
-printf 'HOST_SSH_BIN=/usr/bin/ssh\n' > "$xpra_prefix/etc/cross.conf"
-: > "$xpra_prefix/etc/ssh/config"
-printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' > "$tmp/fake-xpra"
-chmod 0755 "$tmp/fake-xpra"
-XPRA_BIN="$tmp/fake-xpra" "$xpra_prefix/bin/xpra-cross" start --start=vlc \
+printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' > "$xpra_prefix/bin/cross"
+chmod 0755 "$xpra_prefix/bin/cross"
+"$xpra_prefix/bin/xpra-cross" start --start=vlc \
   > "$tmp/xpra-args"
 cat > "$tmp/xpra-expected" <<EXPECTED_XPRA_ARGS
+/usr/local/bin/xpra-cross
 start
-ssh://chronos@cross-local/
---ssh=/usr/bin/ssh -F $xpra_prefix/etc/ssh/config
---remote-xpra=/usr/bin/xpra
 --start=vlc
 EXPECTED_XPRA_ARGS
 cmp -s "$tmp/xpra-expected" "$tmp/xpra-args" \
-  || fail 'xpra-cross did not inject the expected SSH destination and options'
+  || fail 'host xpra-cross did not forward to the Alpine session manager'
+bash "$tmp/XPRA_CROSS_SERVER.sh" --help >/dev/null
+if bash "$tmp/XPRA_CROSS_SERVER.sh" start --bind-tcp=0.0.0.0:9999 \
+    >"$tmp/xpra-server.out" 2>"$tmp/xpra-server.err"; then
+  fail 'xpra-cross accepted an override of its loopback listener'
+fi
+grep -Fq 'Xpra option is managed by xpra-cross' "$tmp/xpra-server.err" \
+  || fail 'xpra-cross did not explain the rejected listener override'
 
 for file in LICENSE SECURITY.md COMPATIBILITY.md THIRD_PARTY.md CHANGELOG.md; do
   [[ -s "$repo/$file" ]] || fail "missing $file"

@@ -18,6 +18,17 @@ cross_bin="${CROSS_PREFIX:-/usr/local/cross}/bin/cross"
   getent ahosts dl-cdn.alpinelinux.org >/dev/null
 '
 
+if [[ -x "${cross_bin%/*}/xpra-cross" ]]; then
+  "${cross_bin%/*}/xpra-cross" --help >/dev/null
+  "$cross_bin" /bin/sh -eu -c '
+    test -f /etc/cross-xpra-enabled
+    command -v xpra >/dev/null
+    command -v vlc >/dev/null
+    test "$XDG_RUNTIME_DIR" = "/run/user/$(id -u)"
+    test -w "$XDG_RUNTIME_DIR"
+  '
+fi
+
 probe="${CROSS_WORK:-/usr/local/cross/work/chronos}/.release-smoke-$$"
 mkdir -p "$probe"
 trap 'rm -rf -- "$probe"' EXIT

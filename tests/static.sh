@@ -15,7 +15,7 @@ bash -n "$script"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
-for marker in SERVICE CLIENT XDG_OPEN BOOT_HELPER; do
+for marker in SERVICE CLIENT XPRA_CROSS XDG_OPEN BOOT_HELPER; do
   awk -v token="<<'$marker'" -v end="$marker" '
     index($0, token) { emit=1; next }
     emit && $0 == end { exit }
@@ -37,9 +37,33 @@ must_have 'backup_service' "$script"
 must_have 'restore_service' "$script"
 must_have 'uninstall_service' "$script"
 must_have 'acquire_operation_lock' "$script"
+must_have 'Install optional xpra-cross integration? [y/N]:' "$script"
+must_have "cat > \"\$CROSS_BIN/xpra-cross\" <<'XPRA_CROSS'" "$script"
+must_have "'ssh://chronos@cross-local/'" "$script"
+must_have '/etc/cross-xpra-enabled' "$script"
 must_not_have '--remove_rootfs_verification' "$script"
 must_not_have 'apk_chroot() { sudo "$CHROOT_BIN" "$CROSS_ROOT" /sbin/apk.static' "$script"
 must_not_have 'curl https://cross-sh.pages.dev/cross.sh | bash' "$readme"
+
+xpra_prefix="$tmp/xpra-prefix"
+mkdir -p "$xpra_prefix/bin" "$xpra_prefix/etc/ssh"
+cp "$tmp/XPRA_CROSS.sh" "$xpra_prefix/bin/xpra-cross"
+chmod 0755 "$xpra_prefix/bin/xpra-cross"
+printf 'HOST_SSH_BIN=/usr/bin/ssh\n' > "$xpra_prefix/etc/cross.conf"
+: > "$xpra_prefix/etc/ssh/config"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' > "$tmp/fake-xpra"
+chmod 0755 "$tmp/fake-xpra"
+XPRA_BIN="$tmp/fake-xpra" "$xpra_prefix/bin/xpra-cross" start --start=vlc \
+  > "$tmp/xpra-args"
+cat > "$tmp/xpra-expected" <<EXPECTED_XPRA_ARGS
+start
+ssh://chronos@cross-local/
+--ssh=/usr/bin/ssh -F $xpra_prefix/etc/ssh/config
+--remote-xpra=/usr/bin/xpra
+--start=vlc
+EXPECTED_XPRA_ARGS
+cmp -s "$tmp/xpra-expected" "$tmp/xpra-args" \
+  || fail 'xpra-cross did not inject the expected SSH destination and options'
 
 for file in LICENSE SECURITY.md COMPATIBILITY.md THIRD_PARTY.md CHANGELOG.md; do
   [[ -s "$repo/$file" ]] || fail "missing $file"

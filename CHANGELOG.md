@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-29.76
+
+- Added an install/update-time default-No prompt for optional `xpra-cross`
+  integration.
+- Added a host wrapper that injects Cross's pinned loopback SSH configuration,
+  plus opt-in Alpine Xpra, VLC, X11, audio, and media dependencies.
+- Added a restricted Xpra SSH proxy path and per-user runtime directory without
+  exposing another listening port.
+
 ## 2026-11-28.75
 
 - Moved the apk-tools v2 compatibility runner to the package-manager-independent

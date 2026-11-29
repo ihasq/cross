@@ -11,6 +11,12 @@ equivalent impact. Do not use Cross to run untrusted code with elevated rights.
 The localhost SSH key is an access credential to this privileged environment.
 Backups contain that key and must remain mode 0600 and confidential.
 
+When optional `xpra-cross` support is enabled, that key can also invoke Xpra's
+SSH `_proxy` commands through the forced Cross session. The transport remains
+bound to loopback with forwarding disabled. This does not create a separate
+privilege boundary: the same key already permits arbitrary Alpine commands via
+the normal Cross client protocol.
+
 Cross never disables verified boot. Older Cross versions did; uninstalling a
 current release cannot re-enable it. Use the official ChromeOS recovery process
 to restore a verified system image if an older release changed that state.

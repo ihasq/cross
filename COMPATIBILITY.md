@@ -16,6 +16,13 @@ Chromebook. DNS follows host changes through a watcher. ChromeOS PAC settings,
 enterprise trust stores, clipboard, notifications, SSH/GPG agent sockets, and
 file associations other than `xdg-open` are not automatically bridged.
 
+The optional `xpra-cross` wrapper requires a native Xpra client on the ChromeOS
+host. It is an SSH-destination convenience layer, not an Xpra client build or a
+ChromeOS display-server integration. Its server side uses the Xpra version in
+the supported Alpine branch; client/server interoperability, codecs, hardware
+acceleration, audio forwarding, and GUI application behavior remain subject to
+their upstream compatibility constraints.
+
 The Debian experimental glibc files provide a limited runtime aid, not ABI
 compatibility for every GNU/Linux binary. Programs may require other Debian
 libraries, a newer kernel, a different CPU baseline, NSS configuration, or

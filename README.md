@@ -55,7 +55,9 @@ build provenance; when GitHub CLI is available, verify the downloaded installer
 with `gh attestation verify cross.sh --repo <owner>/<repository>`.
 
 The installer displays an EULA and must run interactively from VT-2, not as
-root, from browser Crosh, or from inside Cross.
+root, from browser Crosh, or from inside Cross. It then offers the optional
+`xpra-cross` integration with a default-No `[y/N]` prompt. The same prompt is
+shown during updates; choosing No removes the optional packages and wrapper.
 
 After setup, reload the shell integration:
 
@@ -82,6 +84,7 @@ Cross installs Alpine 3.24 packages with apk signature verification, including:
 - Common development headers and libraries
 - A limited Debian experimental glibc runtime aid
 - An `xdg-open` bridge to the ChromeOS URL handler
+- Optionally, an Xpra server, VLC GUI, and the `xpra-cross` host wrapper
 
 The Alpine minirootfs SHA-256 digest is pinned in the reviewed installer.
 Debian `Packages.xz` is checked against a cryptographically verified
@@ -110,6 +113,27 @@ Make, CMake, Meson, Autotools, Rust, Node.js, Python and `xdg-open`. Host `bash`
 The wrapper layer can be bypassed with an explicit host path such as
 `/usr/bin/git`. Remove the marked `cross-alpine` block from `.bashrc` to disable
 all wrappers without uninstalling the environment.
+
+### Optional Xpra integration
+
+When selected during setup, `xpra-cross` inserts Cross's loopback SSH target,
+private key, pinned host key, and SSH port automatically:
+
+```bash
+xpra-cross start --start=vlc
+xpra-cross attach
+xpra-cross stop
+```
+
+This is equivalent to supplying Cross's SSH destination to a normal Xpra
+command. A native Xpra client must also be installed on the ChromeOS host and
+available as `xpra`; set `XPRA_BIN=/absolute/path/to/xpra` when it is installed
+elsewhere. The server-side Xpra and VLC packages live inside Alpine. Xpra uses
+the existing localhost-only Cross SSH service and does not open another TCP
+listener.
+
+The wrapper owns the destination argument. Pass Xpra options after the command,
+as in `xpra-cross start --start=vlc`; do not add another SSH URI.
 
 ### Package management
 
@@ -249,6 +273,8 @@ Crosh command
 sshd accepts only the generated key, binds IPv4 loopback, pins its host key and
 disables forwarding, tunnels, user rc files and password authentication. These
 restrictions protect the transport; they do not turn the chroot into a sandbox.
+If optional Xpra support is enabled, the forced session also accepts Xpra's
+`_proxy` SSH command over standard input/output for the same authenticated key.
 
 ## Installation layout
 

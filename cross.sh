@@ -18,7 +18,7 @@
 set -Eeuo pipefail
 umask 022
 
-SCRIPT_VERSION="2026-11-28.75-apk2-runner-fix"
+SCRIPT_VERSION="2026-11-29.76-xpra-cross"
 ALPINE_VERSION="3.24.4"
 ALPINE_BRANCH="v3.24"
 APK_COMPAT_BRANCH="v3.22"
@@ -57,6 +57,7 @@ TRANSACTION_DIR=""
 SERVICE_WAS_RUNNING=0
 HAD_COMPLETE_INSTALL=0
 PROFILE_CHANGED=0
+INSTALL_XPRA_CROSS=0
 
 info() { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\n\033[1;33mWARN:\033[0m %s\n' "$*" >&2; }
@@ -146,6 +147,33 @@ CROSS_EULA
     case "$reply" in
       y|Y) info "EULA accepted"; return 0 ;;
       n|N|'') printf '\nCross EULA not accepted; setup cancelled.\n' >/dev/tty; exit 1 ;;
+      *) printf 'Please answer y or n.\n' >/dev/tty ;;
+    esac
+  done
+}
+
+prompt_xpra_cross_install() {
+  local reply
+  cat >/dev/tty <<'XPRA_PROMPT'
+
+Optional Xpra integration
+=========================
+
+xpra-cross supplies the Cross SSH destination automatically, so an Xpra client
+installed on the ChromeOS host can use commands such as:
+
+  xpra-cross start --start=vlc
+
+Enabling it installs the Xpra server, VLC GUI, and their Alpine dependencies.
+XPRA_PROMPT
+  while :; do
+    printf '\nInstall optional xpra-cross integration? [y/N]: ' >/dev/tty
+    if ! IFS= read -r reply </dev/tty; then
+      die "unable to read the xpra-cross response from VT-2"
+    fi
+    case "$reply" in
+      y|Y) INSTALL_XPRA_CROSS=1; info "xpra-cross selected"; return 0 ;;
+      n|N|'') INSTALL_XPRA_CROSS=0; info "xpra-cross not selected"; return 0 ;;
       *) printf 'Please answer y or n.\n' >/dev/tty ;;
     esac
   done
@@ -937,6 +965,13 @@ install_alpine_packages() {
     rust cargo rustfmt rust-clippy rustup nodejs npm sudo su-exec dbus xdg-utils
     openrc tzdata logrotate gnupg debian-archive-keyring
   )
+  if (( INSTALL_XPRA_CROSS )); then
+    required+=(
+      xpra py3-gst gstreamer gst-plugins-base gst-plugins-good
+      xkeyboard-config xauth pulseaudio pulseaudio-utils dbus-x11
+      shared-mime-info vlc vlc-qt xterm font-dejavu
+    )
+  fi
   # This is the supported Alpine branch migration path. The rollback snapshot
   # restores the old rootfs if the package transaction or later validation fails.
   apk_chroot upgrade --available --no-cache
@@ -1229,6 +1264,11 @@ remove_legacy_gui_components() {
     shared-mime-info vlc vlc-qt gimp xterm pcmanfm gvfs mousepad ristretto
     mupdf-x11 font-dejavu
   )
+  if (( INSTALL_XPRA_CROSS )); then
+    # Retire packages that belonged only to the removed browser-desktop stack;
+    # keep the smaller native Xpra/VLC set requested above.
+    legacy_packages=(xpra-webclient gimp pcmanfm gvfs mousepad ristretto mupdf-x11)
+  fi
   for package in "${legacy_packages[@]}"; do
     if apk_chroot info -e "$package" >/dev/null 2>&1; then
       installed+=("$package")
@@ -1257,6 +1297,19 @@ remove_legacy_gui_components() {
   rm -f "$CROSS_BIN/cross-gui" "$CROSS_BIN/cross-open-url" \
     "$CROSS_BIN/cross_desktop" "$CROSS_BIN/cross-desktop" \
     "$CROSS_BIN/vlc" "$CROSS_BIN/gimp" "$CROSS_BIN/open"
+}
+
+configure_xpra_cross() {
+  if (( INSTALL_XPRA_CROSS )); then
+    info "Configuring optional xpra-cross integration"
+    printf '%s\n' "$SCRIPT_VERSION" | sudo tee \
+      "$CROSS_ROOT/etc/cross-xpra-enabled" >/dev/null
+    sudo chown root:root "$CROSS_ROOT/etc/cross-xpra-enabled"
+    sudo chmod 0644 "$CROSS_ROOT/etc/cross-xpra-enabled"
+  else
+    sudo rm -f "$CROSS_ROOT/etc/cross-xpra-enabled"
+    rm -f "$CROSS_BIN/xpra-cross"
+  fi
 }
 
 configure_xdg_open() {
@@ -1422,6 +1475,7 @@ export PATH="\$HOME/.local/bin:\$HOME/bin:/usr/local/sbin:/usr/local/bin:/usr/sb
 export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 export GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt
 export CROSS_SESSION=1
+export XDG_RUNTIME_DIR=/run/user/$uid
 export LANG="\${LANG:-C.UTF-8}"
 : "\${LC_ALL:=}"
 export LC_ALL
@@ -1494,6 +1548,19 @@ safe_cd() {
 if [[ -z "\${SSH_ORIGINAL_COMMAND:-}" ]]; then
   cd -- "\$HOME"
   exec /bin/bash -l
+fi
+
+# Xpra's OpenSSH transport sends a small shell probe which eventually runs an
+# `xpra _proxy*` subcommand over stdin/stdout. It is accepted only when the
+# optional integration is installed. The same private key already permits
+# arbitrary Alpine commands through the cross-session-v1 protocol below.
+if [[ -f /etc/cross-xpra-enabled ]]; then
+  case "\$SSH_ORIGINAL_COMMAND" in
+    xpra\ _proxy*|/usr/bin/xpra\ _proxy*|sh\ -c\ *xpra*_proxy*|/bin/sh\ -c\ *xpra*_proxy*)
+      cd -- "\$HOME"
+      exec /bin/sh -c "\$SSH_ORIGINAL_COMMAND"
+      ;;
+  esac
 fi
 
 eval "set -- \$SSH_ORIGINAL_COMMAND"
@@ -1902,7 +1969,12 @@ prepare_mounts() {
     || warn "could not make Alpine /sys view read-only"
   mount_home_executable
   mount_bind "$CROSS_WORK" "$CROSS_ROOT$CROSS_WORK" 0
-  sudo mkdir -p "$CROSS_ROOT/var/log" "$CROSS_ROOT/run/sshd" "$CROSS_ROOT/run/openrc"
+  sudo mkdir -p "$CROSS_ROOT/var/log" "$CROSS_ROOT/run/sshd" \
+    "$CROSS_ROOT/run/openrc" "$CROSS_ROOT/run/user"
+  sudo chown root:root "$CROSS_ROOT/run/user"
+  sudo chmod 0755 "$CROSS_ROOT/run/user"
+  sudo install -d -o "$HOST_UID" -g "$HOST_GID" -m 0700 \
+    "$CROSS_ROOT/run/user/$HOST_UID"
   sudo touch "$CROSS_ROOT/run/openrc/softlevel"
   [[ -S /run/dbus/system_bus_socket ]] \
     || die "ChromeOS system D-Bus socket is unavailable"
@@ -2358,6 +2430,77 @@ exit "$status"
 CLIENT
   chmod 0755 "$CROSS_BIN/cross"
 
+  if (( INSTALL_XPRA_CROSS )); then
+    cat > "$CROSS_BIN/xpra-cross" <<'XPRA_CROSS'
+#!/bin/bash
+set -Eeuo pipefail
+
+SELF_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+PREFIX="$(dirname -- "$SELF_DIR")"
+CONFIG="$PREFIX/etc/cross.conf"
+SSH_CONFIG="$PREFIX/etc/ssh/config"
+[[ -r "$CONFIG" ]] || { echo "xpra-cross: missing $CONFIG; rerun cross.sh" >&2; exit 1; }
+# shellcheck disable=SC1090
+. "$CONFIG"
+
+find_xpra_client() {
+  local candidate
+  if [[ -n "${XPRA_BIN:-}" ]]; then
+    [[ -x "$XPRA_BIN" ]] \
+      || { echo "xpra-cross: XPRA_BIN is not executable: $XPRA_BIN" >&2; return 1; }
+    printf '%s\n' "$XPRA_BIN"
+    return 0
+  fi
+  for candidate in /usr/bin/xpra /usr/local/bin/xpra /opt/bin/xpra; do
+    [[ -x "$candidate" ]] || continue
+    printf '%s\n' "$candidate"
+    return 0
+  done
+  candidate="$(command -v xpra 2>/dev/null || true)"
+  [[ -n "$candidate" && -x "$candidate" ]] || return 1
+  printf '%s\n' "$candidate"
+}
+
+usage() {
+  cat <<'USAGE'
+usage: xpra-cross COMMAND [XPRA_OPTION ...]
+
+Examples:
+  xpra-cross start --start=vlc
+  xpra-cross attach
+  xpra-cross stop
+
+The Cross SSH destination and pinned SSH client configuration are added
+automatically. Set XPRA_BIN to select a non-standard local Xpra client.
+USAGE
+}
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  '') usage >&2; exit 2 ;;
+esac
+
+xpra_bin="$(find_xpra_client)" || {
+  echo 'xpra-cross: a native Xpra client is required on the ChromeOS host' >&2
+  echo 'xpra-cross: install it, or set XPRA_BIN=/absolute/path/to/xpra' >&2
+  exit 127
+}
+[[ -x "$HOST_SSH_BIN" ]] \
+  || { echo "xpra-cross: host ssh unavailable: $HOST_SSH_BIN" >&2; exit 1; }
+[[ -r "$SSH_CONFIG" ]] \
+  || { echo "xpra-cross: missing SSH client configuration" >&2; exit 1; }
+
+command_name=$1
+shift
+ssh_command="$HOST_SSH_BIN -F $SSH_CONFIG"
+exec "$xpra_bin" "$command_name" 'ssh://chronos@cross-local/' \
+  "--ssh=$ssh_command" '--remote-xpra=/usr/bin/xpra' "$@"
+XPRA_CROSS
+    chmod 0755 "$CROSS_BIN/xpra-cross"
+  else
+    rm -f "$CROSS_BIN/xpra-cross"
+  fi
+
   local spec cmd remote_path
   local wrapper_specs=(
     'apk:/usr/local/libexec/cross-apk2'
@@ -2667,12 +2810,33 @@ validate() {
     test ! -e "$missing" || exit 1
     if xdg-open "$missing" >/dev/null 2>&1; then exit 1; else test "$?" -eq 2 || exit 1; fi
     test -S /run/dbus/system_bus_socket
-    for cli in xpra vlc gimp xterm; do
+    for cli in gimp; do
       ! command -v "$cli" >/dev/null 2>&1 || exit 1
     done
     test ! -e /usr/local/libexec/cross-desktop
     test ! -e /usr/local/bin/cross_desktop
   '
+  if (( INSTALL_XPRA_CROSS )); then
+    [[ -x "$CROSS_BIN/xpra-cross" ]] || die "xpra-cross host wrapper is missing"
+    "$CROSS_BIN/xpra-cross" --help >/dev/null
+    "$CROSS_BIN/cross" /bin/sh -c '
+      test -f /etc/cross-xpra-enabled
+      command -v xpra >/dev/null
+      command -v vlc >/dev/null
+      command -v xterm >/dev/null
+      test "$XDG_RUNTIME_DIR" = "/run/user/$(id -u)"
+      test -d "$XDG_RUNTIME_DIR"
+      test -w "$XDG_RUNTIME_DIR"
+    '
+  else
+    [[ ! -e "$CROSS_BIN/xpra-cross" ]] || die "xpra-cross wrapper was not removed"
+    "$CROSS_BIN/cross" /bin/sh -c '
+      test ! -e /etc/cross-xpra-enabled
+      for cli in xpra vlc xterm; do
+        ! command -v "$cli" >/dev/null 2>&1 || exit 1
+      done
+    '
+  fi
   "$CROSS_BIN/cross" /bin/sh -c '
     test "$CROSS_SESSION" = 1
     test -z "${DISPLAY:-}"
@@ -2715,9 +2879,11 @@ C_SOURCE
 }
 
 main() {
+  local xpra_summary
   show_ascii_banner
   require_vt2_eula_context
   show_eula_and_require_acceptance
+  prompt_xpra_cross_install
   enable_logging
   SETUP_STARTED=1
   preflight
@@ -2733,6 +2899,7 @@ main() {
   install_alpine_packages
   configure_base_runtime
   remove_legacy_gui_components
+  configure_xpra_cross
   install_glibc_runtime
   configure_chronos_user
   configure_cross_sudo
@@ -2760,6 +2927,11 @@ main() {
   commit_transaction
 
   info "Setup complete"
+  if (( INSTALL_XPRA_CROSS )); then
+    xpra_summary="enabled (run: xpra-cross start --start=vlc)"
+  else
+    xpra_summary="not installed (default-No selection)"
+  fi
   cat <<SUMMARY
 
 No third-party source packages were built. System tools and musl libraries came
@@ -2771,6 +2943,9 @@ the current ChromeOS kernel rejects apk v3 memfd hooks.
 
 Transport:
   crosh cross -> host ssh -> Cross service -> Alpine chroot
+
+Optional Xpra integration:
+  $xpra_summary
 
 Open URLs in ChromeOS:
   xdg-open https://example.com

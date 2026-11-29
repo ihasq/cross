@@ -7,6 +7,9 @@ inspected with `apk info --license` and under `/usr/share/doc`.
 
 Primary component families are Alpine Linux, apk-tools, OpenSSH, OpenRC, GNU
 toolchain utilities, Rust, Node.js, FFmpeg, and GNU libc distributed by Debian.
+The opt-in `xpra-cross` feature also installs Alpine's Xpra, X.Org, GStreamer,
+PulseAudio, and VLC packages.
+
 Before publishing a release, generate an exact package inventory with:
 
 ```sh

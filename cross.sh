@@ -18,7 +18,7 @@
 set -Eeuo pipefail
 umask 022
 
-SCRIPT_VERSION="2026-11-29.77-optional-rollback"
+SCRIPT_VERSION="2026-11-29.78-xpra-dns-fixes"
 ALPINE_VERSION="3.24.4"
 ALPINE_BRANCH="v3.24"
 APK_COMPAT_BRANCH="v3.22"
@@ -1591,7 +1591,7 @@ if [[ -z "\${SSH_ORIGINAL_COMMAND:-}" ]]; then
 fi
 
 # Xpra's OpenSSH transport sends a small shell probe which eventually runs an
-# `xpra _proxy*` subcommand over stdin/stdout. It is accepted only when the
+# xpra _proxy subcommand over stdin/stdout. It is accepted only when the
 # optional integration is installed. The same private key already permits
 # arbitrary Alpine commands through the cross-session-v1 protocol below.
 if [[ -f /etc/cross-xpra-enabled ]]; then
@@ -1973,19 +1973,32 @@ sync_runtime_dns() {
 }
 
 start_dns_watch() {
-  local pid=""
+  local pid="" watcher_pid log_file="$PREFIX/log/dns-watch.log"
   if [[ -r "$DNS_WATCH_PID" ]]; then
     read -r pid < "$DNS_WATCH_PID" || true
     [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && return 0
   fi
+  [[ ! -L "$log_file" ]] || die "refusing symlinked DNS watcher log: $log_file"
+  if [[ -e "$log_file" && ! -f "$log_file" ]]; then
+    die "DNS watcher log is not a regular file: $log_file"
+  fi
+  sudo touch "$log_file"
+  sudo chown "$HOST_UID:$HOST_GID" "$log_file"
+  sudo chmod 0644 "$log_file"
   (
     trap 'exit 0' TERM INT
     while :; do
       sync_runtime_dns >/dev/null 2>&1 || true
       sleep 5 & wait $!
     done
-  ) </dev/null >>"$PREFIX/log/dns-watch.log" 2>&1 &
-  printf '%s\n' "$!" > "$DNS_WATCH_PID"
+  ) </dev/null >>"$log_file" 2>&1 &
+  watcher_pid=$!
+  printf '%s\n' "$watcher_pid" > "$DNS_WATCH_PID"
+  sleep 0.05
+  if ! kill -0 "$watcher_pid" 2>/dev/null; then
+    rm -f "$DNS_WATCH_PID"
+    die "DNS watcher failed to start; inspect $log_file"
+  fi
 }
 
 stop_dns_watch() {

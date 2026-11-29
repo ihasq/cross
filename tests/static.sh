@@ -15,15 +15,16 @@ bash -n "$script"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
-for marker in SERVICE CLIENT XPRA_CROSS XDG_OPEN BOOT_HELPER; do
-  awk -v token="<<'$marker'" -v end="$marker" '
-    index($0, token) { emit=1; next }
+for marker in SERVICE CLIENT SESSION XPRA_CROSS XDG_OPEN BOOT_HELPER; do
+  awk -v quoted="<<'${marker}'" -v expanding="<<${marker}" -v end="$marker" '
+    index($0, quoted) || index($0, expanding) { emit=1; next }
     emit && $0 == end { exit }
     emit { print }
   ' "$script" > "$tmp/$marker.sh"
   [[ -s "$tmp/$marker.sh" ]] || fail "could not extract generated $marker script"
   bash -n "$tmp/$marker.sh"
 done
+must_not_have '`' "$tmp/SESSION.sh"
 
 must_have 'ALPINE_MINIROOTFS_SHA256_X86_64=' "$script"
 must_have 'ALPINE_MINIROOTFS_SHA256_AARCH64=' "$script"
@@ -40,6 +41,8 @@ must_have 'acquire_operation_lock' "$script"
 must_have 'Install optional xpra-cross integration? [y/N]:' "$script"
 must_have 'Create a pre-update rollback snapshot? [Y/n]:' "$script"
 must_have 'CREATE_PRE_UPDATE_ROLLBACK=1' "$script"
+must_have 'sudo chown "$HOST_UID:$HOST_GID" "$log_file"' "$tmp/SERVICE.sh"
+must_have 'DNS watcher failed to start; inspect $log_file' "$tmp/SERVICE.sh"
 must_have "cat > \"\$CROSS_BIN/xpra-cross\" <<'XPRA_CROSS'" "$script"
 must_have "'ssh://chronos@cross-local/'" "$script"
 must_have '/etc/cross-xpra-enabled' "$script"

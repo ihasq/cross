@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-29.78
+
+- Prevented command substitution in the generated Cross session when the Xpra
+  SSH proxy comment is rendered by the installer.
+- Pre-create the DNS watcher log with the host-user ownership needed by the
+  unprivileged watcher, keep the log directory root-owned, and verify that the
+  watcher remains alive before reporting service startup success.
+
 ## 2026-11-29.77
 
 - Added a default-Yes `[Y/n]` choice for the pre-update rollback snapshot.

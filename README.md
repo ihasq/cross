@@ -208,12 +208,17 @@ removes old downloads and caps oversized logs.
 ### Updating
 
 Download and verify the new installer exactly as for first installation, then
-run it from VT-2. Before mutating a complete installation, setup creates a
-rollback snapshot of the rootfs and Cross configuration. Package and patch
-upgrades within the supported Alpine branch are performed in place. A branch
-migration requires an explicitly implemented migration and otherwise stops
-without changing the rootfs. If setup or validation fails, the old
-snapshot is restored and the previously running service is restarted.
+run it from VT-2. Before mutating a complete installation, setup asks whether
+to create a rollback snapshot of the rootfs and Cross configuration with a
+default-Yes `[Y/n]` prompt. Pressing Enter or choosing Yes retains the existing
+transactional behavior: if setup or validation fails, the old snapshot is
+restored and the previously running service is restarted. Choosing No avoids
+the snapshot copy, but a failed update cannot restore or restart the previous
+installation automatically.
+
+Package and patch upgrades within the supported Alpine branch are performed in
+place. A branch migration requires an explicitly implemented migration and
+otherwise stops without changing the rootfs.
 
 The installer never deletes a usable rootfs because its patch version differs.
 An incomplete rootfs is moved under `/usr/local/cross/recovery` rather than

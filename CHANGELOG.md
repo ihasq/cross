@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-29.77
+
+- Added a default-Yes `[Y/n]` choice for the pre-update rollback snapshot.
+- Warn explicitly that declining the snapshot disables automatic restoration
+  and restart of the previous installation after a failed update.
+
 ## 2026-11-29.76
 
 - Added an install/update-time default-No prompt for optional `xpra-cross`

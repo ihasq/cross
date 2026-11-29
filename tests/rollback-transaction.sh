@@ -29,6 +29,12 @@ trap cleanup EXIT
   printf 'old-etc\n' > "$CROSS_ETC/version"
   printf 'complete\n' > "$CROSS_COMPLETE"
 
+  CREATE_PRE_UPDATE_ROLLBACK=0
+  begin_transaction
+  (( TRANSACTION_ACTIVE == 0 ))
+  ! compgen -G "${CROSS_PREFIX}.rollback-*" >/dev/null
+
+  CREATE_PRE_UPDATE_ROLLBACK=1
   begin_transaction
   printf 'new-root\n' > "$CROSS_ROOT/version"
   printf 'new-bin\n' > "$CROSS_BIN/version"

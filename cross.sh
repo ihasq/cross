@@ -18,7 +18,7 @@
 set -Eeuo pipefail
 umask 022
 
-SCRIPT_VERSION="2026-11-29.76-xpra-cross"
+SCRIPT_VERSION="2026-11-29.77-optional-rollback"
 ALPINE_VERSION="3.24.4"
 ALPINE_BRANCH="v3.24"
 APK_COMPAT_BRANCH="v3.22"
@@ -58,6 +58,7 @@ SERVICE_WAS_RUNNING=0
 HAD_COMPLETE_INSTALL=0
 PROFILE_CHANGED=0
 INSTALL_XPRA_CROSS=0
+CREATE_PRE_UPDATE_ROLLBACK=1
 
 info() { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\n\033[1;33mWARN:\033[0m %s\n' "$*" >&2; }
@@ -179,6 +180,41 @@ XPRA_PROMPT
   done
 }
 
+prompt_pre_update_rollback() {
+  local reply
+  [[ -f "$CROSS_COMPLETE" ]] || return 0
+  rootfs_is_resumable || return 0
+  cat >/dev/tty <<'ROLLBACK_PROMPT'
+
+Pre-update rollback snapshot
+============================
+
+Cross can copy the current root filesystem, binaries, and configuration before
+updating. The snapshot is removed after a successful update and restored
+automatically if setup fails. Choosing No skips the copy, so a failed update
+cannot restore or restart the previous installation automatically.
+ROLLBACK_PROMPT
+  while :; do
+    printf '\nCreate a pre-update rollback snapshot? [Y/n]: ' >/dev/tty
+    if ! IFS= read -r reply </dev/tty; then
+      die "unable to read the rollback snapshot response from VT-2"
+    fi
+    case "$reply" in
+      y|Y|'')
+        CREATE_PRE_UPDATE_ROLLBACK=1
+        info "pre-update rollback snapshot selected"
+        return 0
+        ;;
+      n|N)
+        CREATE_PRE_UPDATE_ROLLBACK=0
+        info "pre-update rollback snapshot disabled"
+        return 0
+        ;;
+      *) printf 'Please answer y or n.\n' >/dev/tty ;;
+    esac
+  done
+}
+
 release_setup_mounts() {
   local i target
   for ((i=${#ROOTFS_MOUNTED[@]}-1; i>=0; i--)); do
@@ -206,6 +242,10 @@ acquire_setup_lock() {
 begin_transaction() {
   [[ -f "$CROSS_COMPLETE" ]] || return 0
   rootfs_is_resumable || return 0
+  if (( CREATE_PRE_UPDATE_ROLLBACK == 0 )); then
+    warn "Pre-update rollback snapshot skipped; a failed update will not restore or restart the previous installation automatically."
+    return 0
+  fi
   local used_kib free_kib
   used_kib="$(sudo du -sk "$CROSS_ROOT" | awk '{print $1}')"
   free_kib="$(df -Pk "$CROSS_PREFIX" | awk 'NR==2 {print $4}')"
@@ -2889,6 +2929,7 @@ main() {
   preflight
   acquire_setup_lock
   [[ ! -f "$CROSS_COMPLETE" ]] || HAD_COMPLETE_INSTALL=1
+  prompt_pre_update_rollback
   ensure_boot_autostart_prerequisites
   reset_or_prepare_prefix
   quiesce_existing_service

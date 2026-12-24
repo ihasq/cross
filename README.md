@@ -15,9 +15,10 @@ host kernel interfaces. The `chronos` account has passwordless root inside the
 chroot. Root inside Cross can therefore have host-root-equivalent impact. Do not
 run untrusted privileged code.
 
-Cross does not disable ChromeOS rootfs verification. On a stock verified image,
-the service must usually be started from VT-2 after each reboot. An Upstart job
-is installed only when `/etc/init` is already writable.
+Cross does not disable ChromeOS rootfs verification. After each reboot, logging
+in as `chronos` on VT-2 automatically runs `cross start`. On images where
+`/etc/init` is already writable, an Upstart job can also start the service after
+the encrypted home directory becomes available.
 
 Read [SECURITY.md](SECURITY.md) and [COMPATIBILITY.md](COMPATIBILITY.md) before
 installation.
@@ -66,7 +67,8 @@ source ~/.bashrc
 cross
 ```
 
-If autostart is unavailable after reboot, start Cross from VT-2:
+After reboot, log in on VT-2 to start Cross automatically. If startup fails,
+retry from VT-2:
 
 ```bash
 /usr/local/cross/bin/cross start

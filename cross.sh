@@ -11,8 +11,9 @@
 # execution probe fails after mount flags have been corrected.
 #
 # Run from VT-2 as chronos: bash ~/Downloads/cross.sh
-# After setup the service starts immediately. An Upstart job is installed only
-# when /etc/init is already writable; Cross never changes verified-boot state.
+# After setup the service starts immediately. VT-2 login starts it after reboot.
+# An Upstart job is installed only when /etc/init is already writable;
+# Cross never changes verified-boot state.
 # Then: source ~/.bashrc; cross; cargo run; code serve-web (if installed).
 
 set -Eeuo pipefail
@@ -3002,18 +3003,33 @@ PROFILE
   chmod --reference="$bashrc" "$tmp" 2>/dev/null || chmod 0644 "$tmp"
   mv -f -- "$tmp" "$bashrc"
 
-  if ! grep -Fq "$begin" "$profile"; then
-    tmp="$(mktemp "${profile}.cross.XXXXXXXX")"
-    cat "$profile" > "$tmp"
-    cat >> "$tmp" <<'PROFILE'
+  tmp="$(mktemp "${profile}.cross.XXXXXXXX")"
+  awk -v begin="$begin" -v end="$end" '
+    $0 == begin {skip=1; next}
+    $0 == end {skip=0; next}
+    !skip {print}
+  ' "$profile" > "$tmp"
+  cat >> "$tmp" <<'PROFILE'
 
 # >>> cross-alpine >>>
 [ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+# ChromeOS starts a login shell on VT-2. Start Cross once HOME is unlocked.
+# The service command is idempotent when the Upstart job has already started it.
+case $- in
+  *i*)
+    if [ -z "${CROSS_SESSION:-}" ] && [ -n "${CROSS_PREFIX:-}" ] &&
+       [ "$(tty)" = /dev/tty2 ] &&
+       [ -x "$CROSS_PREFIX/bin/cross" ] &&
+       [ -f "$CROSS_PREFIX/.alpine-cross-complete" ]; then
+      "$CROSS_PREFIX/bin/cross" start ||
+        printf 'Cross could not start; retry with: cross start\n' >&2
+    fi
+    ;;
+esac
 # <<< cross-alpine <<<
 PROFILE
-    chmod --reference="$profile" "$tmp" 2>/dev/null || chmod 0644 "$tmp"
-    mv -f -- "$tmp" "$profile"
-  fi
+  chmod --reference="$profile" "$tmp" 2>/dev/null || chmod 0644 "$tmp"
+  mv -f -- "$tmp" "$profile"
   PROFILE_CHANGED=1
 }
 
@@ -3219,9 +3235,8 @@ Activate wrappers:
   source ~/.bashrc
 
 Boot autostart:
-  When supported, an Upstart boot job starts Cross once the encrypted HOME is
-  available (normally after ChromeOS login). If autostart could not be safely
-  configured, setup still completed; run cross start manually after boot.
+  Logging in to VT-2 starts Cross automatically after each reboot. When
+  supported, an Upstart boot job also starts it once encrypted HOME is available.
 
 Service management from VT-2:
   cross status

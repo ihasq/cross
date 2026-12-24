@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-24.80
+
+- Start Cross when `chronos` logs in on VT-2 after reboot.
+- Use Debian unstable when experimental does not publish a complete glibc
+  runtime pair, while verifying the selected suite's signed index and package
+  checksums.
+
 ## 2026-11-29.79
 
 - Reworked `xpra-cross` as an Alpine-side Xpra HTML5 session manager which

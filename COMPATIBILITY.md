@@ -25,7 +25,7 @@ Alpine branch; codecs, hardware acceleration, audio forwarding, browser APIs,
 and GUI application behavior remain subject to their upstream compatibility
 constraints.
 
-The Debian experimental glibc files provide a limited runtime aid, not ABI
+The Debian experimental or unstable glibc files provide a limited runtime aid, not ABI
 compatibility for every GNU/Linux binary. Programs may require other Debian
 libraries, a newer kernel, a different CPU baseline, NSS configuration, or
 unsupported devices. Only programs covered by release tests should be described

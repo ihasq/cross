@@ -19,7 +19,7 @@
 set -Eeuo pipefail
 umask 022
 
-SCRIPT_VERSION="2026-11-29.79-xpra-html5"
+SCRIPT_VERSION="2026-12-24.80-glibc-fallback"
 ALPINE_VERSION="3.24.4"
 ALPINE_BRANCH="v3.24"
 APK_COMPAT_BRANCH="v3.22"
@@ -27,6 +27,7 @@ ALPINE_MINIROOTFS_SHA256_X86_64="cdaa38cb8de3537967ee5b6c9b6cd00cc962da2b018e6ee
 ALPINE_MINIROOTFS_SHA256_AARCH64="4b14c18f7e90a063b61462ea1462a5732c154bf6adad594974fe6487cd98a8de"
 GLIBC_VERSION=""
 GLIBC_DEBIAN_VERSION=""
+GLIBC_DEBIAN_SUITE=""
 INITIAL_DOWNLOAD_JOBS=6
 CROSS_PREFIX="${CROSS_PREFIX:-/usr/local/cross}"
 CROSS_ROOT="$CROSS_PREFIX/alpine"
@@ -1029,8 +1030,8 @@ install_alpine_packages() {
   sudo ln -sfn /usr/bin/rustup-init "$CROSS_ROOT/usr/local/bin/rustup"
 }
 
-# Read one package record from a Debian Packages.xz index inside Alpine, where
-# Python and xz are guaranteed to exist after install_alpine_packages.
+# Read an optional package record from a Debian Packages.xz index inside Alpine,
+# where Python and xz are guaranteed to exist after install_alpine_packages.
 read_debian_package_metadata() {
   local index_path="$1" package="$2" architecture="$3"
   sudo "$CHROOT_BIN" "$CROSS_ROOT" /usr/bin/python3 - \
@@ -1062,6 +1063,8 @@ with lzma.open(index_path, mode="rt", encoding="utf-8") as stream:
             fields[key] = value.lstrip()
 finish_record()
 
+if not matches:
+    sys.exit(0)
 if len(matches) != 1:
     raise SystemExit(
         f"expected one {wanted_package}:{wanted_architecture} record, "
@@ -1082,18 +1085,20 @@ print("\t".join(record[field] for field in required))
 PYTHON_DEBIAN_METADATA
 }
 
-# Install the newest glibc published for Debian experimental alongside
+# Install the newest available glibc from Debian experimental or unstable alongside
 # Alpine's musl. The multiarch library directory does not overlap Alpine's
 # native /usr/lib, so musl remains the system libc while glibc-linked binaries
 # get a real loader. Package checksums come from a freshly downloaded Debian
 # package index and are checked before extraction.
 install_glibc_runtime() {
-  local deb_arch multiarch loader
+  local deb_arch multiarch loader suite
   local packages_index package_dir index_chroot inrelease inrelease_chroot
   local index_relative expected_index_sha actual_index_sha keyring
   local runtime_metadata gconv_metadata runtime_version gconv_version
   local runtime_filename gconv_filename runtime_sha256 gconv_sha256
   local runtime_deb gconv_deb actual glibc_report
+
+  GLIBC_DEBIAN_SUITE=""
 
   case "$ALPINE_ARCH" in
     x86_64)
@@ -1109,43 +1114,51 @@ install_glibc_runtime() {
     *) die "glibc runtime is unavailable for Alpine architecture: $ALPINE_ARCH" ;;
   esac
 
-  info "Resolving the Debian experimental GNU libc runtime for ${deb_arch}"
-  inrelease="$CROSS_CACHE/debian-experimental-InRelease"
-  packages_index="$CROSS_CACHE/debian-experimental-${deb_arch}-Packages.xz"
-  rm -f "$inrelease" "$packages_index"
-  fetch "https://deb.debian.org/debian/dists/experimental/InRelease" "$inrelease"
-  fetch "https://deb.debian.org/debian/dists/experimental/main/binary-${deb_arch}/Packages.xz" \
-    "$packages_index"
-
   package_dir="$CROSS_ROOT/tmp/cross-glibc-packages"
   index_chroot="/tmp/cross-glibc-packages/Packages.xz"
   inrelease_chroot="/tmp/cross-glibc-packages/InRelease"
   index_relative="main/binary-${deb_arch}/Packages.xz"
   sudo rm -rf "$package_dir"
   sudo mkdir -p "$package_dir"
-  sudo cp -f "$packages_index" "$CROSS_ROOT$index_chroot"
-  sudo cp -f "$inrelease" "$CROSS_ROOT$inrelease_chroot"
-
   keyring="/usr/share/keyrings/debian-archive-keyring.gpg"
   [[ -f "$CROSS_ROOT$keyring" ]] || die "Debian archive keyring is unavailable"
-  sudo "$CHROOT_BIN" "$CROSS_ROOT" /usr/bin/gpgv \
-    --keyring "$keyring" "$inrelease_chroot" >/dev/null \
-    || die "Debian experimental InRelease signature verification failed"
-  expected_index_sha="$(awk -v wanted="$index_relative" '
-    $1 == "SHA256:" { section=1; next }
-    section && /^[A-Z][A-Za-z0-9-]*:/ { section=0 }
-    section && $3 == wanted { print $1; exit }
-  ' "$inrelease")"
-  [[ "$expected_index_sha" =~ ^[0-9a-fA-F]{64}$ ]] \
-    || die "signed Debian InRelease does not describe $index_relative"
-  actual_index_sha="$(sha256_file "$packages_index")"
-  [[ "${actual_index_sha,,}" == "${expected_index_sha,,}" ]] \
-    || die "Debian Packages.xz does not match signed InRelease"
+  for suite in experimental unstable; do
+    info "Resolving the Debian ${suite} GNU libc runtime for ${deb_arch}"
+    inrelease="$CROSS_CACHE/debian-${suite}-InRelease"
+    packages_index="$CROSS_CACHE/debian-${suite}-${deb_arch}-Packages.xz"
+    rm -f "$inrelease" "$packages_index"
+    fetch "https://deb.debian.org/debian/dists/${suite}/InRelease" "$inrelease"
+    fetch "https://deb.debian.org/debian/dists/${suite}/main/binary-${deb_arch}/Packages.xz" \
+      "$packages_index"
+    sudo cp -f "$packages_index" "$CROSS_ROOT$index_chroot"
+    sudo cp -f "$inrelease" "$CROSS_ROOT$inrelease_chroot"
 
-  runtime_metadata="$(read_debian_package_metadata \
-    "$index_chroot" libc6 "$deb_arch")"
-  gconv_metadata="$(read_debian_package_metadata \
-    "$index_chroot" libc-gconv-modules-extra "$deb_arch")"
+    sudo "$CHROOT_BIN" "$CROSS_ROOT" /usr/bin/gpgv \
+      --keyring "$keyring" "$inrelease_chroot" >/dev/null \
+      || die "Debian ${suite} InRelease signature verification failed"
+    expected_index_sha="$(awk -v wanted="$index_relative" '
+      $1 == "SHA256:" { section=1; next }
+      section && /^[A-Z][A-Za-z0-9-]*:/ { section=0 }
+      section && $3 == wanted { print $1; exit }
+    ' "$inrelease")"
+    [[ "$expected_index_sha" =~ ^[0-9a-fA-F]{64}$ ]] \
+      || die "signed Debian ${suite} InRelease does not describe $index_relative"
+    actual_index_sha="$(sha256_file "$packages_index")"
+    [[ "${actual_index_sha,,}" == "${expected_index_sha,,}" ]] \
+      || die "Debian ${suite} Packages.xz does not match signed InRelease"
+
+    runtime_metadata="$(read_debian_package_metadata \
+      "$index_chroot" libc6 "$deb_arch")"
+    gconv_metadata="$(read_debian_package_metadata \
+      "$index_chroot" libc-gconv-modules-extra "$deb_arch")"
+    if [[ -n "$runtime_metadata" && -n "$gconv_metadata" ]]; then
+      GLIBC_DEBIAN_SUITE="$suite"
+      break
+    fi
+    warn "Debian ${suite} lacks a complete glibc runtime pair for ${deb_arch}; trying the next suite"
+  done
+  [[ -n "$GLIBC_DEBIAN_SUITE" ]] \
+    || die "no complete Debian glibc runtime pair found for ${deb_arch}"
   IFS=$'\t' read -r runtime_version runtime_filename runtime_sha256 \
     <<<"$runtime_metadata"
   IFS=$'\t' read -r gconv_version gconv_filename gconv_sha256 \
@@ -3216,7 +3229,7 @@ main() {
   cat <<SUMMARY
 
 No third-party source packages were built. System tools and musl libraries came
-from Alpine ${ALPINE_BRANCH}. Signed Debian experimental metadata resolved
+from Alpine ${ALPINE_BRANCH}. Signed Debian ${GLIBC_DEBIAN_SUITE} metadata resolved
 ${GLIBC_DEBIAN_VERSION}, providing a limited GNU libc ${GLIBC_VERSION} runtime
 aid alongside musl. This does not guarantee arbitrary glibc binary compatibility.
 Transactions use Alpine apk-tools v2 static from ${APK_COMPAT_BRANCH} because

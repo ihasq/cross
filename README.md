@@ -84,7 +84,7 @@ Cross installs Alpine 3.24 packages with apk signature verification, including:
 - Node.js, npm and npx
 - OpenRC scripts, timezone data and log rotation tools
 - Common development headers and libraries
-- A limited Debian experimental glibc runtime aid
+- A limited Debian glibc runtime aid from experimental or unstable
 - An `xdg-open` bridge to the ChromeOS URL handler
 - Optionally, an Xpra HTML5 server, VLC GUI, and `xpra-cross` session manager
 

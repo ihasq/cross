@@ -5,6 +5,7 @@ unset CDPATH
 repo="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$repo"
 
+node scripts/embed-apps.mjs
 sha256sum cross.sh > SHA256SUMS
 bash tests/static.sh
 

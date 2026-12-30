@@ -27,7 +27,7 @@ installation.
 
 - ChromeOS Developer Mode and VT-2 access as `chronos`
 - `x86_64` or `aarch64`
-- Host `sudo`, `tar`, OpenSSH, and curl or wget
+- Host `sudo`, `tar`, `base64`, OpenSSH, and curl or wget
 - At least 2.4 GiB free on the filesystem containing `/usr/local/cross`
 - Network access to the Alpine and Debian repositories
 
@@ -115,6 +115,35 @@ Make, CMake, Meson, Autotools, Rust, Node.js, Python and `xdg-open`. Host `bash`
 The wrapper layer can be bypassed with an explicit host path such as
 `/usr/bin/git`. Remove the marked `cross-alpine` block from `.bashrc` to disable
 all wrappers without uninstalling the environment.
+
+### Cross Apps
+
+Cross starts a local PWA server on **127.0.0.1:32221**. App bundles live in
+`~/.cross/apps/{alias}/` and open at `http://{alias}.localhost:32221`.
+The included Files app opens at **http://files.localhost:32221** and can be
+installed from Chrome as a PWA.
+
+Create an app inside Cross using the bundled `vite-plugin-cross` SDK:
+
+```bash
+cross
+cross-apps create notes
+cd notes
+npm install
+npm run build
+xdg-open http://notes.localhost:32221
+```
+
+The Vite plugin generates the PWA assets and deploys the build automatically.
+Each project includes `AGENTS.md` instructions for coding agents. The browser
+SDK exposes file operations and interactive stdio at
+`http://127.0.0.1:32221/api`, with explicit per-app permissions. The API rejects
+requests unless their Origin exactly matches an installed app's
+`http://{alias}.localhost:32221` URL. Requests without Origin are also denied.
+
+Read [Cross Apps and API documentation](docs/CROSS_APPS.md) for configuration,
+permissions, limits and development instructions. Apps execute trusted local
+code; stdio permission grants the Cross user's command-execution authority.
 
 ### Optional Xpra integration
 
@@ -308,6 +337,10 @@ Chrome at http://127.0.0.1:32223
 | `/usr/local/cross/run` | Runtime locks and client state |
 | `/usr/local/cross/work/chronos` | Additional writable work area |
 | `/usr/local/cross/recovery` | Incomplete rootfs retained for recovery |
+| `~/.cross/apps/{alias}` | Cross App PWA bundles |
+| `~/.cross/AGENTS.md` | App implementation guide for coding agents |
+| `/usr/local/cross/log/apps.log` | Cross Apps startup and server log |
+| `/usr/local/lib/vite-plugin-cross` (inside Alpine) | Bundled Vite plugin and browser SDK |
 
 ## Release policy
 

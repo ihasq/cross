@@ -1,0 +1,24 @@
+{
+  "name": "cross-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "examples/files"
+  ],
+  "scripts": {
+    "test": "node --test tests/apps/*.test.mjs",
+    "build:files": "npm run build --workspace @cross/files",
+    "sync:installer": "node scripts/embed-apps.mjs",
+    "check:installer": "node scripts/embed-apps.mjs --check",
+    "typecheck": "tsc --noEmit -p tests/apps/tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.1"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

@@ -20,6 +20,29 @@ Cross never disables verified boot. Older Cross versions did; uninstalling a
 current release cannot re-enable it. Use the official ChromeOS recovery process
 to restore a verified system image if an older release changed that state.
 
+## Cross Apps
+
+The Apps listener binds only `127.0.0.1:32221` and runs as `chronos` inside
+Alpine. The native API accepts only the exact Host `127.0.0.1:32221` and an
+Origin matching an installed app at `http://{alias}.localhost:32221`.
+Missing, null, duplicate, unregistered and foreign Origins are rejected before
+operations run. Preflights and actual requests both undergo validation; CORS
+response headers alone are not the access check. WebSocket upgrades are denied.
+
+Apps must explicitly declare file and stdio permissions. File operations reject
+absolute paths, traversal, hidden paths, symlinks and non-regular files and are
+scoped to the declared HOME-relative directory. The supplied Files app grants
+access to HOME's visible files. Stdio permission allows arbitrary processes as
+the Cross user, which has passwordless sudo; granting it trusts the app with
+host-root-equivalent authority. A file root does not constrain stdio commands.
+
+Only install trusted app bundles. Origin checking protects against other browser
+origins; local programs can forge HTTP headers, and programs with the same Unix
+user's rights can modify app manifests and race filesystem operations. Apps are
+not sandboxed from those programs. No origin-header scheme can authenticate
+against a hostile local process. App pages disallow framing and foreign scripts
+through CSP. The PWA cache excludes native API requests and personal file data.
+
 ## Supply chain
 
 Release `SHA256SUMS` authenticates the downloaded installer when obtained from

@@ -1,0 +1,15 @@
+import crossPlugin, { type CrossOptions } from 'vite-plugin-cross';
+import { cross, files, stdio, CrossError, type DirectoryEntry } from 'vite-plugin-cross/client';
+const options: CrossOptions = { alias: 'test', permissions: { files: { root: 'Documents' }, stdio: true } };
+crossPlugin(options);
+const entries: DirectoryEntry[] = await files.list();
+await files.write(entries[0]?.name ?? 'test.txt', await files.read('test.txt'));
+await files.mkdir('drafts');
+const info = await cross.info();
+const session = await stdio.spawn('cat', [], { cwd: 'Documents', signal: new AbortController().signal });
+await session.write(info.alias, { end: true });
+const result = await session.poll();
+result.events.forEach(event => console.log(event.stream, event.seq, event.data));
+await session.kill();
+const error: Error = new CrossError(403, 'Forbidden');
+console.log(error);

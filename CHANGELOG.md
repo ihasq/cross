@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-30.81
+
+- Add Cross Apps on loopback port 32221, integrated with Cross start/stop/status.
+- Serve installed PWAs from `~/.cross/apps/{alias}` at `{alias}.localhost:32221`,
+  including a Files app with UTF-8 editing.
+- Add permission-checked file and interactive stdio APIs with strict installed
+  Origin and Host validation, bounded I/O and per-app process sessions.
+- Bundle `vite-plugin-cross`, its typed browser SDK, PWA generation/deployment,
+  a project scaffolder and app-implementation `AGENTS.md` instructions in the
+  self-contained installer.
+- Add API, security, installer, Vite build and SDK tests.
+
 ## 2026-12-24.80
 
 - Start Cross when `chronos` logs in on VT-2 after reboot.

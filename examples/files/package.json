@@ -1,0 +1,8 @@
+{
+  "name": "@cross/files",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "vite build", "dev": "vite" },
+  "devDependencies": { "vite-plugin-cross": "0.1.0", "vite": "^7.3.1" }
+}

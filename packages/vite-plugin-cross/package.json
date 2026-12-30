@@ -1,0 +1,13 @@
+{
+  "name": "vite-plugin-cross",
+  "version": "0.1.0",
+  "description": "Build and deploy Cross Apps PWAs, with a typed local API client",
+  "type": "module",
+  "files": ["index.mjs", "index.d.ts", "client.mjs", "client.d.ts", "pwa.mjs", "README.md", "package.json"],
+  "exports": {
+    ".": { "types": "./index.d.ts", "import": "./index.mjs" },
+    "./client": { "types": "./client.d.ts", "import": "./client.mjs" }
+  },
+  "peerDependencies": { "vite": "^6.0.0 || ^7.0.0" },
+  "engines": { "node": ">=22.12.0" }
+}

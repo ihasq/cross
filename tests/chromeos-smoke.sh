@@ -9,6 +9,13 @@ cross_bin="${CROSS_PREFIX:-/usr/local/cross}/bin/cross"
 
 "$cross_bin" status
 "$cross_bin" doctor
+"$cross_bin" cross-apps --help >/dev/null
+"$cross_bin" curl --fail --silent --resolve files.localhost:32221:127.0.0.1 \
+  http://files.localhost:32221/ >/dev/null
+"$cross_bin" curl --fail --silent -H 'Origin: http://files.localhost:32221' \
+  http://127.0.0.1:32221/api | grep -q '"alias":"files"'
+[[ "$("$cross_bin" curl --silent -o /dev/null -w '%{http_code}' \
+  http://127.0.0.1:32221/api)" == 403 ]]
 "$cross_bin" /bin/sh -eu -c '
   test "$CROSS_SESSION" = 1
   test -x /usr/local/libexec/cross-apk2

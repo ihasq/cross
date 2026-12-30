@@ -1,0 +1,8 @@
+{
+  "name": "@cross/apps",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "bin": { "cross-apps": "cli.mjs" },
+  "engines": { "node": ">=22.12.0" }
+}

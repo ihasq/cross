@@ -1,7 +1,7 @@
 # Cross Apps
 
 Cross Apps はローカルの PWA を Cross の CLI・ファイル操作へ接続します。
-Cross の起動時に Alpine 内で `chronos` として Apps サーバーが起動し、
+`cross.sh` で導入を選んだ場合に、Cross の起動時に Alpine 内で `chronos` として Apps サーバーが起動し、
 停止・再起動・ロールバック時には既存の chroot ライフサイクルに従います。
 
 | 用途 | アドレス・パス |
@@ -16,7 +16,12 @@ Cross の起動時に Alpine 内で `chronos` として Apps サーバーが起�
 
 ## アプリを作成する
 
-更新した `cross.sh` を通常どおり検証して VT-2 から実行すると、SDK と Files が導入されます。
+更新した `cross.sh` を通常どおり検証して VT-2 から実行し、
+`Install optional Cross Apps? [y/N]:` で Yes を選ぶと、SDK と Files が導入されます。
+既定は No で、Enter だけでも導入をスキップします。更新時にも毎回選択できます。
+No を選んだ更新では既存の Apps ランタイム・SDK・CLI ラッパーを削除し、
+32221 の Apps リスナーを起動しません。`~/.cross` 内のアプリ・データ・ガイドは保持します。
+再度インストーラーを実行して Yes を選ぶと再び有効になります。
 既存の `~/.cross/apps/files` がある場合は内容を保持します。
 
 ```bash

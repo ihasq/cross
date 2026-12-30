@@ -27,7 +27,7 @@ installation.
 
 - ChromeOS Developer Mode and VT-2 access as `chronos`
 - `x86_64` or `aarch64`
-- Host `sudo`, `tar`, `base64`, OpenSSH, and curl or wget
+- Host `sudo`, `tar`, OpenSSH, and curl or wget (`base64` also required for Cross Apps)
 - At least 2.4 GiB free on the filesystem containing `/usr/local/cross`
 - Network access to the Alpine and Debian repositories
 
@@ -56,9 +56,11 @@ build provenance; when GitHub CLI is available, verify the downloaded installer
 with `gh attestation verify cross.sh --repo <owner>/<repository>`.
 
 The installer displays an EULA and must run interactively from VT-2, not as
-root, from browser Crosh, or from inside Cross. It then offers the optional
-`xpra-cross` integration with a default-No `[y/N]` prompt. The same prompt is
-shown during updates; choosing No removes the optional packages and wrapper.
+root, from browser Crosh, or from inside Cross. It then offers Cross Apps and
+the optional `xpra-cross` integration in separate default-No `[y/N]` prompts.
+Both prompts are shown again during updates. Choosing No for Cross Apps removes
+its runtime, SDK and wrappers while preserving apps and data under `~/.cross`.
+Choosing No for `xpra-cross` removes its optional packages and wrapper.
 
 After setup, reload the shell integration:
 
@@ -86,6 +88,7 @@ Cross installs Alpine 3.24 packages with apk signature verification, including:
 - Common development headers and libraries
 - A limited Debian glibc runtime aid from experimental or unstable
 - An `xdg-open` bridge to the ChromeOS URL handler
+- Optionally, Cross Apps, the Files PWA, and the `vite-plugin-cross` SDK
 - Optionally, an Xpra HTML5 server, VLC GUI, and `xpra-cross` session manager
 
 The Alpine minirootfs SHA-256 digest is pinned in the reviewed installer.
@@ -116,12 +119,18 @@ The wrapper layer can be bypassed with an explicit host path such as
 `/usr/bin/git`. Remove the marked `cross-alpine` block from `.bashrc` to disable
 all wrappers without uninstalling the environment.
 
-### Cross Apps
+### Optional Cross Apps
 
-Cross starts a local PWA server on **127.0.0.1:32221**. App bundles live in
+Choose Yes at `Install optional Cross Apps? [y/N]:` during setup to install
+Cross Apps, Files, and the SDK. Pressing Enter selects No. When enabled, Cross
+starts a local PWA server on **127.0.0.1:32221**. App bundles live in
 `~/.cross/apps/{alias}/` and open at `http://{alias}.localhost:32221`.
 The included Files app opens at **http://files.localhost:32221** and can be
 installed from Chrome as a PWA.
+
+When Apps are not selected, Cross starts without the Apps listener or SDK.
+Rerun the installer and choose Yes to enable it later; existing apps under
+`~/.cross` are kept when disabling or re-enabling Apps.
 
 Create an app inside Cross using the bundled `vite-plugin-cross` SDK:
 

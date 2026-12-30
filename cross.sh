@@ -19,7 +19,7 @@
 set -Eeuo pipefail
 umask 022
 
-SCRIPT_VERSION="2026-12-30.81-cross-apps"
+SCRIPT_VERSION="2026-12-30.82-optional-cross-apps"
 ALPINE_VERSION="3.24.4"
 ALPINE_BRANCH="v3.24"
 APK_COMPAT_BRANCH="v3.22"
@@ -60,6 +60,7 @@ SERVICE_WAS_RUNNING=0
 HAD_COMPLETE_INSTALL=0
 PROFILE_CHANGED=0
 INSTALL_XPRA_CROSS=0
+INSTALL_CROSS_APPS=0
 CREATE_PRE_UPDATE_ROLLBACK=1
 
 info() { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -150,6 +151,34 @@ CROSS_EULA
     case "$reply" in
       y|Y) info "EULA accepted"; return 0 ;;
       n|N|'') printf '\nCross EULA not accepted; setup cancelled.\n' >/dev/tty; exit 1 ;;
+      *) printf 'Please answer y or n.\n' >/dev/tty ;;
+    esac
+  done
+}
+
+prompt_cross_apps_install() {
+  local reply
+  cat >/dev/tty <<'APPS_PROMPT'
+
+Optional Cross Apps
+===================
+
+Cross Apps serves local PWAs on 127.0.0.1:32221 and includes Files,
+vite-plugin-cross, and coding-agent instructions. Only enable trusted apps:
+stdio permission allows commands with the Cross user's authority.
+
+Choosing No removes the Apps runtime and SDK from an existing installation.
+Your apps and data in ~/.cross are preserved. You can enable Apps later by
+running cross.sh again and choosing Yes.
+APPS_PROMPT
+  while :; do
+    printf '\nInstall optional Cross Apps? [y/N]: ' >/dev/tty
+    if ! IFS= read -r reply </dev/tty; then
+      die "unable to read the Cross Apps response from VT-2"
+    fi
+    case "$reply" in
+      y|Y) INSTALL_CROSS_APPS=1; info "Cross Apps selected"; return 0 ;;
+      n|N|'') INSTALL_CROSS_APPS=0; info "Cross Apps not selected"; return 0 ;;
       *) printf 'Please answer y or n.\n' >/dev/tty ;;
     esac
   done
@@ -605,7 +634,9 @@ preflight() {
   [[ -f /etc/lsb-release ]] || die "this does not look like ChromeOS"
   have sudo || die "sudo is required"
   have tar || die "tar is required"
-  have base64 || die "base64 is required for the bundled Cross Apps payload"
+  if (( INSTALL_CROSS_APPS )); then
+    have base64 || die "base64 is required for the bundled Cross Apps payload"
+  fi
   if have chroot; then
     CHROOT_BIN="$(command -v chroot)"
   elif [[ -x /usr/sbin/chroot ]]; then
@@ -1752,7 +1783,15 @@ XDG_OPEN
 
 # BEGIN GENERATED CROSS APPS (scripts/embed-apps.mjs)
 configure_cross_apps() {
+  if (( ! INSTALL_CROSS_APPS )); then
+    info "Cross Apps not selected; removing runtime and SDK (preserving ~/.cross)"
+    sudo rm -f "$CROSS_ROOT/etc/cross-apps-enabled" "$CROSS_ROOT/usr/local/bin/cross-apps"
+    sudo rm -rf -- "$CROSS_ROOT/usr/local/lib/cross-apps" "$CROSS_ROOT/usr/local/lib/vite-plugin-cross"
+    rm -f "$CROSS_BIN/cross-apps"
+    return 0
+  fi
   info "Installing Cross Apps and vite-plugin-cross"
+  sudo mkdir -p "$CROSS_ROOT/etc" "$CROSS_ROOT/usr/local/bin"
   sudo mkdir -p "$CROSS_ROOT/usr/local/lib/cross-apps"
   sudo mkdir -p "$CROSS_ROOT/usr/local/lib/vite-plugin-cross"
   sudo mkdir -p "$CROSS_ROOT/usr/local/lib/cross-apps/files"
@@ -2578,6 +2617,9 @@ CROSS_APPS_ASSET
   printf '#!/bin/sh\nexec /usr/bin/node /usr/local/lib/cross-apps/cli.mjs "$@"\n' | sudo tee "$CROSS_ROOT/usr/local/bin/cross-apps" >/dev/null
   sudo chown root:root "$CROSS_ROOT/usr/local/bin/cross-apps"
   sudo chmod 0755 "$CROSS_ROOT/usr/local/bin/cross-apps"
+  printf '%s\n' "Cross Apps enabled" | sudo tee "$CROSS_ROOT/etc/cross-apps-enabled" >/dev/null
+  sudo chown root:root "$CROSS_ROOT/etc/cross-apps-enabled"
+  sudo chmod 0644 "$CROSS_ROOT/etc/cross-apps-enabled"
 }
 # END GENERATED CROSS APPS
 
@@ -3230,6 +3272,7 @@ apps_pid() {
 }
 
 start_apps() {
+  [[ -f "$CROSS_ROOT/etc/cross-apps-enabled" ]] || return 0
   local pid i log_file="$PREFIX/log/apps.log"
   if pid="$(apps_pid 2>/dev/null)"; then
     info "Apps running (pid $pid, 127.0.0.1:32221)"
@@ -3330,7 +3373,9 @@ status_service() {
   local pid
   if pid="$(master_pid 2>/dev/null)"; then
     info "running (pid $pid, 127.0.0.1:$CROSS_SSH_PORT)"
-    if pid="$(apps_pid 2>/dev/null)"; then
+    if [[ ! -f "$CROSS_ROOT/etc/cross-apps-enabled" ]]; then
+      info "Apps not installed"
+    elif pid="$(apps_pid 2>/dev/null)"; then
       info "Apps running (pid $pid, 127.0.0.1:32221)"
     else
       warn "Apps stopped; run cross start from VT-2"
@@ -3697,9 +3742,13 @@ XPRA_CROSS
     'npm:/usr/bin/npm'
     'npx:/usr/bin/npx'
     'python3:/usr/bin/python3'
-    'cross-apps:/usr/local/bin/cross-apps'
     'xdg-open:/usr/local/bin/xdg-open'
   )
+  if (( INSTALL_CROSS_APPS )); then
+    wrapper_specs+=('cross-apps:/usr/local/bin/cross-apps')
+  else
+    rm -f "$CROSS_BIN/cross-apps"
+  fi
 
   # These commands are part of the host-side bootstrap path. Shadowing them
   # makes `curl .../cross.sh | bash` run the installer inside Alpine and makes
@@ -3965,12 +4014,23 @@ validate() {
   local testdir
   "$CROSS_BIN/cross" status
   [[ -x "$CROSS_BIN/xdg-open" ]] || die "xdg-open host wrapper is missing"
-  [[ -x "$CROSS_BIN/cross-apps" ]] || die "cross-apps host wrapper is missing"
-  "$CROSS_BIN/cross-apps" --help >/dev/null
-  "$CROSS_BIN/cross" /usr/bin/curl --fail --silent \
-    --resolve files.localhost:32221:127.0.0.1 http://files.localhost:32221/ >/dev/null
-  "$CROSS_BIN/cross" /usr/bin/curl --fail --silent \
-    -H 'Origin: http://files.localhost:32221' http://127.0.0.1:32221/api >/dev/null
+  if (( INSTALL_CROSS_APPS )); then
+    [[ -x "$CROSS_BIN/cross-apps" ]] || die "cross-apps host wrapper is missing"
+    "$CROSS_BIN/cross-apps" --help >/dev/null
+    "$CROSS_BIN/cross" test -f /etc/cross-apps-enabled
+    "$CROSS_BIN/cross" /usr/bin/curl --fail --silent \
+      --resolve files.localhost:32221:127.0.0.1 http://files.localhost:32221/ >/dev/null
+    "$CROSS_BIN/cross" /usr/bin/curl --fail --silent \
+      -H 'Origin: http://files.localhost:32221' http://127.0.0.1:32221/api >/dev/null
+  else
+    [[ ! -e "$CROSS_BIN/cross-apps" ]] || die "cross-apps host wrapper was not removed"
+    "$CROSS_BIN/cross" /bin/sh -eu -c '
+      test ! -e /etc/cross-apps-enabled
+      test ! -e /usr/local/bin/cross-apps
+      test ! -e /usr/local/lib/cross-apps
+      test ! -e /usr/local/lib/vite-plugin-cross
+    '
+  fi
   "$CROSS_BIN/cross" /bin/sh -c '
     test -x /usr/local/libexec/cross-apk2
     for cli in git curl nano vim ffmpeg gcc make abuild rustup rustc cargo node npm npx xdg-open dbus-send openrc rc-service gpgv; do
@@ -4062,10 +4122,11 @@ C_SOURCE
 }
 
 main() {
-  local xpra_summary
+  local xpra_summary apps_summary
   show_ascii_banner
   require_vt2_eula_context
   show_eula_and_require_acceptance
+  prompt_cross_apps_install
   prompt_xpra_cross_install
   enable_logging
   SETUP_STARTED=1
@@ -4113,6 +4174,11 @@ main() {
   commit_transaction
 
   info "Setup complete"
+  if (( INSTALL_CROSS_APPS )); then
+    apps_summary="enabled (http://files.localhost:32221; create: cross-apps create my-app)"
+  else
+    apps_summary="not installed (default-No selection; ~/.cross data preserved)"
+  fi
   if (( INSTALL_XPRA_CROSS )); then
     xpra_summary="enabled (run: xpra-cross start --start=vlc)"
   else
@@ -4134,8 +4200,7 @@ Optional Xpra integration:
   $xpra_summary
 
 Cross Apps:
-  http://files.localhost:32221
-  cross-apps create my-app
+  $apps_summary
 
 Open URLs in ChromeOS:
   xdg-open https://example.com

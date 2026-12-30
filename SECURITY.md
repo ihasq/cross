@@ -22,8 +22,11 @@ to restore a verified system image if an older release changed that state.
 
 ## Cross Apps
 
-The Apps listener binds only `127.0.0.1:32221` and runs as `chronos` inside
-Alpine. The native API accepts only the exact Host `127.0.0.1:32221` and an
+Cross Apps is optional and defaults to No in the installer. When selected, its
+listener binds only `127.0.0.1:32221` and runs as `chronos` inside Alpine.
+Choosing No during an update removes the runtime, SDK and wrappers and prevents
+Apps startup, while retaining user data under `~/.cross`.
+The native API accepts only the exact Host `127.0.0.1:32221` and an
 Origin matching an installed app at `http://{alias}.localhost:32221`.
 Missing, null, duplicate, unregistered and foreign Origins are rejected before
 operations run. Preflights and actual requests both undergo validation; CORS

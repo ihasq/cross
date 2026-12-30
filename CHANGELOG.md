@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-30.82
+
+- Make Cross Apps an installer-time option with a default-No `[y/N]` prompt on
+  both installation and updates.
+- Install and start the Apps runtime, SDK and CLI wrappers only when selected.
+  Choosing No removes a prior runtime and SDK while preserving `~/.cross` apps
+  and data. Cross startup and status work without Apps enabled.
+- Cover prompt choices, enable/disable/re-enable, data preservation and optional
+  service/wrapper behavior without real-browser dependencies.
+
 ## 2026-12-30.81
 
 - Add Cross Apps on loopback port 32221, integrated with Cross start/stop/status.

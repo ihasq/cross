@@ -4,10 +4,12 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 
 export const PORT = 32221;
 export const ALIAS = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const MAX_BODY = 1024 * 1024;
+const MAX_BINARY = 128 * 1024 * 1024;
 const MAX_OUTPUT = 1024 * 1024;
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
 
@@ -61,6 +63,116 @@ async function readRegular(file, max = MAX_BODY) {
     return Buffer.concat(chunks);
   } finally { await handle.close(); }
 }
+
+async function listEntries(directory, details) {
+  const entries = await fs.readdir(directory, { withFileTypes: true });
+  const visible = entries.filter(entry => !entry.name.startsWith('.') && !entry.isSymbolicLink());
+  const result = [];
+  for (const entry of visible) {
+    const type = entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : 'other';
+    if (!details) {
+      result.push({ name: entry.name, type });
+      continue;
+    }
+    if (type === 'other' || entry.name.includes('\\')) continue;
+    const stat = await fs.lstat(path.join(directory, entry.name)).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!stat) continue;
+    if (!stat.isFile() && !stat.isDirectory()) continue;
+    result.push({ name: entry.name, type: stat.isFile() ? 'file' : 'directory', size: stat.isFile() ? stat.size : null, modified: stat.mtimeMs });
+  }
+  return result;
+}
+
+async function download(file, res) {
+  const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await handle.stat();
+    check(stat.isFile(), 400, 'Expected a regular file');
+    check(stat.size <= MAX_BINARY, 413, 'File is too large');
+    res.writeHead(200, {
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': 'attachment',
+      'Content-Length': stat.size
+    });
+    if (stat.size) await pipeline(handle.createReadStream({ end: stat.size - 1, autoClose: false }), res);
+    else res.end();
+  } finally { await handle.close(); }
+}
+
+async function saveFile(root, name, data, upload) {
+  const file = await safePath(root, name, { missingLeaf: true });
+  const existing = await fs.lstat(file).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  check(!existing || existing.isFile(), 400, 'Expected a regular file');
+  if (upload || data.createOnly) check(!existing, 409, 'Destination already exists');
+  if (data?.modified !== undefined) check(existing?.mtimeMs === data.modified, 409, 'File changed on disk');
+  const temp = path.join(path.dirname(file), `.cross-write-${randomUUID()}`);
+  const handle = await fs.open(temp, 'wx', 0o600);
+  try {
+    try {
+      if (upload) {
+        let size = 0;
+        for await (const chunk of upload) {
+          size += chunk.length;
+          check(size <= MAX_BINARY, 413, 'File is too large');
+          await handle.writeFile(chunk);
+        }
+      } else await handle.writeFile(data.content);
+    } finally { await handle.close(); }
+    if (upload || data.createOnly) {
+      // A hard link publishes the completed file only if the name is still free.
+      await fs.link(temp, file);
+    } else {
+      await fs.rename(temp, file);
+    }
+  } finally { await fs.rm(temp, { force: true }); }
+}
+
+async function checkTree(file) {
+  const stat = await fs.lstat(file);
+  check(stat.isFile() || stat.isDirectory(), 403, 'Only regular files and directories are allowed');
+  if (stat.isDirectory()) {
+    for (const name of await fs.readdir(file)) {
+      relativeParts(name);
+      await checkTree(path.join(file, name));
+    }
+  }
+}
+
+async function changeEntry(root, method, data) {
+  check(relativeParts(data.path).length, 400, 'A file path is required');
+  const source = await safePath(root, data.path);
+  const stat = await fs.lstat(source);
+  check(stat.isFile() || stat.isDirectory(), 400, 'Expected a file or directory');
+  if (method === 'DELETE') {
+    if (stat.isDirectory()) await fs.rmdir(source);
+    else await fs.unlink(source);
+    return;
+  }
+  check(data.operation === 'copy' || data.operation === 'move', 400, 'Unknown file operation');
+  check(relativeParts(data.destination).length, 400, 'A destination is required');
+  const destination = await safePath(root, data.destination, { missingLeaf: true });
+  check(!destination.startsWith(source + path.sep), 409, 'Cannot place a directory inside itself');
+  await checkTree(source);
+  if (data.operation === 'copy' && stat.isFile()) {
+    await fs.copyFile(source, destination, constants.COPYFILE_EXCL);
+    return;
+  }
+  const existing = await fs.lstat(destination).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  check(!existing, 409, 'Destination already exists');
+  if (data.operation === 'move') return fs.rename(source, destination);
+  const stage = await fs.mkdtemp(path.join(path.dirname(destination), '.cross-copy-'));
+  try {
+    const copy = path.join(stage, 'copy');
+    await fs.cp(source, copy, { recursive: true, force: false, errorOnExist: true });
+    await fs.rename(copy, destination);
+  } finally { await fs.rm(stage, { recursive: true, force: true }); }
+}
 export async function loadApp(appsRoot, alias) {
   check(ALIAS.test(alias) && alias.length <= 63, 403, 'Invalid app alias');
   const directory = await safePath(appsRoot, alias);
@@ -96,6 +208,13 @@ function onceHeader(req, name) {
 export function createAppsServer({ home, appsRoot = path.join(home, '.cross/apps'), port = PORT, sessionTimeout = 5 * 60_000 } = {}) {
   check(typeof home === 'string' && path.isAbsolute(home), 500, 'An absolute home directory is required');
   const sessions = new Map();
+  // Keep collision checks and publication together across concurrent requests.
+  let mutations = Promise.resolve();
+  async function mutate(operation) {
+    const result = mutations.then(operation);
+    mutations = result.catch(() => {});
+    return result;
+  }
   function terminate(session) {
     if (!session.running) return;
     try { process.kill(-session.child.pid, 'SIGKILL'); } catch { /* already exited */ }
@@ -141,15 +260,17 @@ export function createAppsServer({ home, appsRoot = path.join(home, '.cross/apps
     if (url.pathname === '/api' && req.method === 'GET') {
       json(res, 200, { alias: app.alias, permissions: app.manifest.permissions, version: 1 }); return;
     }
-    if (url.pathname === '/api/files' && ['GET', 'PUT'].includes(req.method)) {
+    if (url.pathname === '/api/files' && ['GET', 'PUT', 'POST', 'DELETE'].includes(req.method)) {
       const root = await fileRoot(app);
       const name = url.searchParams.get('path') ?? '';
+      const binary = url.searchParams.get('binary') === '1';
       if (req.method === 'GET') {
         const file = await safePath(root, name);
         const stat = await fs.lstat(file);
+        if (binary) return download(file, res);
         if (stat.isDirectory()) {
-          const entries = await fs.readdir(file, { withFileTypes: true });
-          json(res, 200, { entries: entries.filter(e => !e.name.startsWith('.') && !e.isSymbolicLink()).map(e => ({ name: e.name, type: e.isDirectory() ? 'directory' : e.isFile() ? 'file' : 'other' })) });
+          const entries = await listEntries(file, url.searchParams.get('details') === '1');
+          json(res, 200, { entries });
         } else {
           const bytes = await readRegular(file);
           let content;
@@ -158,27 +279,33 @@ export function createAppsServer({ home, appsRoot = path.join(home, '.cross/apps
           check(!content.includes('\0'), 400, 'Binary files are not supported');
           json(res, 200, { content });
         }
+        return;
+      }
+      if (req.method === 'PUT') {
+        check(relativeParts(name).length > 0, 400, 'A file path is required');
+        if (binary) {
+          check(req.headers['content-type'] === 'application/octet-stream', 415, 'Use application/octet-stream');
+          check(Number(req.headers['content-length'] ?? 0) <= MAX_BINARY, 413, 'File is too large');
+          await mutate(() => saveFile(root, name, null, req));
+        } else {
+          const data = await body(req);
+          check(typeof data.content === 'string' && Buffer.byteLength(data.content) <= MAX_BODY, 400, 'Expected UTF-8 content');
+          check(data.createOnly === undefined || typeof data.createOnly === 'boolean', 400, 'Invalid createOnly');
+          check(data.modified === undefined || Number.isFinite(data.modified), 400, 'Invalid modified time');
+          await mutate(() => saveFile(root, name, data));
+        }
       } else {
         const data = await body(req);
-        check(typeof data.content === 'string' && Buffer.byteLength(data.content) <= MAX_BODY, 400, 'Expected UTF-8 content');
-        check(relativeParts(name).length > 0, 400, 'A file path is required');
-        const file = await safePath(root, name, { missingLeaf: true });
-        try { check((await fs.lstat(file)).isFile(), 400, 'Expected a regular file'); }
-        catch (error) { if (error.code !== 'ENOENT') throw error; }
-        const temp = path.join(path.dirname(file), `.cross-write-${randomUUID()}`);
-        try {
-          await fs.writeFile(temp, data.content, { flag: 'wx', mode: 0o600 });
-          await fs.rename(temp, file);
-        } finally { await fs.rm(temp, { force: true }); }
-        json(res, 200, { ok: true });
+        await mutate(() => changeEntry(root, req.method, data));
       }
+      json(res, 200, { ok: true });
       return;
     }
     if (url.pathname === '/api/directories' && req.method === 'POST') {
       const root = await fileRoot(app);
       const data = await body(req);
       check(relativeParts(data.path).length > 0, 400, 'A directory path is required');
-      await fs.mkdir(await safePath(root, data.path, { missingLeaf: true }), { mode: 0o700 });
+      await mutate(async () => fs.mkdir(await safePath(root, data.path, { missingLeaf: true }), { mode: 0o700 }));
       json(res, 201, { ok: true }); return;
     }
     if (url.pathname === '/api/stdio' || url.pathname.startsWith('/api/stdio/')) {
@@ -261,7 +388,7 @@ export function createAppsServer({ home, appsRoot = path.join(home, '.cross/apps
         name = 'index.html'; file = await safePath(app.directory, name);
       }
       const data = await readRegular(file, 32 * 1024 * 1024);
-      res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:${activePort}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'`);
+      res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:${activePort}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'`);
       res.setHeader('X-Frame-Options', 'DENY');
       res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
       res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -269,7 +396,7 @@ export function createAppsServer({ home, appsRoot = path.join(home, '.cross/apps
       res.writeHead(200, { 'Content-Length': data.length });
       res.end(req.method === 'HEAD' ? undefined : data);
     } catch (error) {
-      const status = error.status || ({ ENOENT: 404, ENOTDIR: 404, EEXIST: 409, EACCES: 403, ELOOP: 403 }[error.code]) || (error instanceof SyntaxError || error instanceof URIError ? 400 : 500);
+      const status = error.status || ({ ENOENT: 404, ENOTDIR: 404, EEXIST: 409, ENOTEMPTY: 409, EXDEV: 409, ENAMETOOLONG: 400, EACCES: 403, ELOOP: 403 }[error.code]) || (error instanceof SyntaxError || error instanceof URIError ? 400 : 500);
       if (!res.headersSent) json(res, status, { error: status === 500 ? 'Internal server error' : error.message });
       else res.destroy();
     }

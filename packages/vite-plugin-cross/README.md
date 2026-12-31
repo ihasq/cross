@@ -33,6 +33,12 @@ await files.write('notes.txt', 'Hello Cross');
 const text = await files.read('notes.txt');
 const entries = await files.list('');
 await files.mkdir('drafts');
+const details = await files.list('', { details: true });
+await files.copy('notes.txt', 'drafts/notes.txt');
+await files.move('drafts/notes.txt', 'drafts/renamed.txt');
+const blob = await files.download('drafts/renamed.txt');
+await files.upload('drafts/backup.txt', blob);
+await files.remove('drafts/renamed.txt');
 
 // permissions.stdio: true を指定した信頼済みアプリのみ。
 const process = await stdio.spawn('cat');

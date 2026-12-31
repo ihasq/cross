@@ -99,6 +99,34 @@ test('traversal, hidden paths, symlinks, special files and manifest mismatches a
   assert.equal((await f.request('/api')).status, 403);
 });
 
+test('file operations protect the root, hidden descendants and existing destinations', async t => {
+  const f = await fixture(t);
+  const change = (operation, path, destination, headers) =>
+    f.request('/api/files', { method: 'POST', data: { operation, path, destination }, headers });
+  const remove = path => f.request('/api/files', { method: 'DELETE', data: { path } });
+  await fs.mkdir(path.join(f.home, 'Documents/dir'));
+  await fs.writeFile(path.join(f.home, 'Documents/dir/.hidden'), 'secret');
+  for (const operation of ['copy', 'move']) {
+    assert.equal((await change(operation, 'dir', 'dest')).status, 403);
+    assert.equal((await change(operation, 'dir', 'dir/nested')).status, 409);
+    assert.equal((await change(operation, 'hello.txt', '../outside.txt')).status, 403);
+    assert.equal((await change(operation, 'hello.txt', 'hello.txt')).status, 409);
+    assert.equal((await change(operation, 'hello.txt', 'dest', { Origin: 'null' })).status, 403);
+    assert.equal((await change(operation, 'hello.txt', 'dest', { Origin: `http://viewer.localhost:${f.port}` })).status, 403);
+  }
+  assert.equal((await remove('')).status, 400);
+  assert.equal((await remove('dir')).status, 409);
+  assert.equal((await remove('dir/.hidden')).status, 403);
+  await fs.symlink('../outside.txt', path.join(f.home, 'Documents/link'));
+  assert.equal((await remove('link')).status, 403);
+  assert.equal((await change('copy', 'link', 'dest')).status, 403);
+  assert.equal((await f.request('/api/files?binary=1&path=link')).status, 403);
+  assert.equal((await f.request('/api/files?path=hello.txt')).json.content, 'hello');
+  await assert.rejects(fs.stat(path.join(f.home, 'Documents/dest')), { code: 'ENOENT' });
+  const results = await Promise.all([change('copy', 'hello.txt', 'dest'), change('move', 'hello.txt', 'dest')]);
+  assert.deepEqual(results.map(result => result.status), [200, 409]);
+});
+
 test('stdio supports stdin, stdout, stderr, exit codes, cursors and ownership', async t => {
   const f = await fixture(t);
   const created = await f.request('/api/stdio', { method: 'POST', data: { command: process.execPath, args: ['-e', "process.stdin.on('data', b => process.stdout.write(b)); process.stdin.on('end', () => { console.error('stderr works'); process.exitCode=7; });"] } });

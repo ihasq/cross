@@ -1,213 +1,346 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Add20Regular } from '@fluentui/react-icons/svg/add';
-import { ArrowSync20Regular } from '@fluentui/react-icons/svg/arrow-sync';
-import { ArrowUp20Regular } from '@fluentui/react-icons/svg/arrow-up';
-import { ChevronRight16Regular } from '@fluentui/react-icons/svg/chevron-right';
-import { DocumentText20Regular } from '@fluentui/react-icons/svg/document-text';
-import { Folder20Filled } from '@fluentui/react-icons/svg/folder';
-import { FolderOpen24Filled } from '@fluentui/react-icons/svg/folder-open';
-import { Home20Regular } from '@fluentui/react-icons/svg/home';
-import { Save20Regular } from '@fluentui/react-icons/svg/save';
-import { files, type DirectoryEntry } from 'vite-plugin-cross/client';
-import { Button } from './components/ui/button';
-import { Input } from './components/ui/input';
-import { Textarea } from './components/ui/textarea';
+import { CrossError, files } from 'vite-plugin-cross/client';
+import { Navigation, Toolbar, type Popup } from './controls';
+import { Details, Listing, Sidebar } from './explorer';
+import { FileDialog, type DialogState } from './dialogs';
+import { errorMessage, filterEntries, isImage, join, parent, size, type Action, type Entry, type Sort } from './model';
 import './style.css';
 
-async function listDirectory(path: string, signal?: AbortSignal) {
-  const entries = await files.list(path, { signal });
-  return entries
-    .filter(entry => entry.type !== 'other')
-    .sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name, 'ja', { numeric: true }));
+type Clipboard = { directory: string; names: string[]; cut: boolean };
+
+function readPins(): string[] {
+  try {
+    const pins = JSON.parse(localStorage.getItem('cross-files-pins') ?? '[]');
+    return Array.isArray(pins) ? [...new Set(pins.filter(item => typeof item === 'string' && item))] : [];
+  } catch { return []; }
+}
+
+async function download(path: string, name: string) {
+  const blob = await files.download(path);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
 function FilesApp() {
-  const [directory, setDirectory] = useState('');
-  const [pathInput, setPathInput] = useState('');
-  const [entries, setEntries] = useState<DirectoryEntry[]>([]);
-  const [filename, setFilename] = useState('');
-  const [content, setContent] = useState('');
-  const [dirty, setDirty] = useState(false);
+  const [history, setHistory] = useState(['']);
+  const [index, setIndex] = useState(0);
+  const directory = history[index];
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<Sort>({ key: 'name', descending: false });
+  const [grid, setGrid] = useState(false);
+  const [selected, setSelected] = useState(new Set<string>());
+  const [clipboard, setClipboard] = useState<Clipboard | null>(null);
+  const [pins, setPins] = useState(readPins);
+  const [sidebar, setSidebar] = useState(() => window.innerWidth >= 800);
+  const [details, setDetails] = useState(false);
+  const [popup, setPopup] = useState<Popup | null>(null);
+  const [dialog, setDialog] = useState<DialogState | null>(null);
   const [busy, setBusy] = useState(true);
-  const [status, setStatus] = useState('接続中…');
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const uploadInput = useRef<HTMLInputElement>(null);
+  const anchor = useRef('');
+  const active = useRef(false);
+  const visible = useMemo(() => filterEntries(entries, query, sort), [entries, query, sort]);
+  const selection = visible.filter(entry => selected.has(entry.name));
+  const current = selection.length === 1 ? selection[0] : undefined;
+  const pinned = !!current && pins.includes(join(directory, current.name));
+  const cut = new Set(clipboard?.cut && clipboard.directory === directory ? clipboard.names : []);
+  const folders = useMemo(() => filterEntries(entries.filter(entry => entry.type === 'directory'), '', {
+    key: 'name', descending: false
+  }), [entries]);
 
   useEffect(() => {
     const controller = new AbortController();
-    listDirectory('', controller.signal)
-      .then(entries => {
-        setEntries(entries);
-        setStatus('');
-      })
-      .catch(error => {
-        if (!controller.signal.aborted) setStatus(`接続できません。Cross の起動を確認してください。 ${error.message}`);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setBusy(false);
-      });
+    files.list('', { details: true, signal: controller.signal })
+      .then(setEntries)
+      .catch(error => { if (!controller.signal.aborted) setError(errorMessage(error)); })
+      .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
   }, []);
 
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
-
-  const fullPath = (name: string) => directory ? `${directory}/${name}` : name;
-  const canLeave = () => !dirty || window.confirm('未保存の変更を破棄しますか？');
-
-  function resetEditor(name = '', text = '') {
-    setFilename(name);
-    setContent(text);
-    setDirty(false);
+  function clearSelection() {
+    anchor.current = '';
+    setSelected(new Set());
   }
 
-  async function navigate(next: string) {
-    if (!canLeave()) {
-      setPathInput(directory);
+  function select(entry: Entry, extend: boolean, range: boolean) {
+    const start = visible.findIndex(item => item.name === anchor.current);
+    if (range && start >= 0) {
+      const end = visible.indexOf(entry);
+      setSelected(new Set(visible.slice(Math.min(start, end), Math.max(start, end) + 1).map(item => item.name)));
       return;
     }
+    const next = extend ? new Set(selected) : new Set<string>();
+    if (next.has(entry.name)) next.delete(entry.name);
+    else next.add(entry.name);
+    anchor.current = entry.name;
+    setSelected(next);
+    setError('');
+    setStatus('');
+  }
+
+  function selectAll() {
+    if (selected.size === visible.length) clearSelection();
+    else setSelected(new Set(visible.map(entry => entry.name)));
+  }
+
+  async function run(task: () => Promise<void>) {
+    if (busy || active.current) return;
+    active.current = true;
     setBusy(true);
-    try {
-      const list = await listDirectory(next);
-      setDirectory(next);
-      setPathInput(next);
+    setError('');
+    setStatus('');
+    try { await task(); }
+    catch (error) { setError(errorMessage(error)); }
+    finally {
+      active.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function refresh() {
+    const list = await files.list(directory, { details: true });
+    setEntries(list);
+    setSelected(previous => new Set(list.filter(entry => previous.has(entry.name)).map(entry => entry.name)));
+  }
+
+  function navigate(path: string, position?: number) {
+    const next = path.startsWith('/') ? path : path.split('/').filter(Boolean).join('/');
+    void run(async () => {
+      const list = await files.list(next, { details: true });
+      if (position !== undefined) setIndex(position);
+      else if (next !== directory) {
+        setHistory([...history.slice(0, index + 1), next]);
+        setIndex(index + 1);
+      }
       setEntries(list);
-      resetEditor();
-      setStatus('');
-    } catch (error) {
-      setPathInput(directory);
-      setStatus(`フォルダーを開けません。 ${(error as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
+      setQuery('');
+      clearSelection();
+      if (window.innerWidth < 800) setSidebar(false);
+    });
   }
 
-  async function openFile(name: string) {
-    if (!canLeave()) return;
-    setBusy(true);
-    try {
-      const text = await files.read(fullPath(name));
-      resetEditor(name, text);
-      setStatus(`${name} を開きました`);
-    } catch (error) {
-      setStatus(`ファイルを開けません。 ${(error as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
+  function open(entry: Entry) {
+    const path = join(directory, entry.name);
+    if (entry.type === 'directory') return navigate(path);
+    void run(async () => {
+      if (isImage(entry.name)) {
+        const image = await files.download(path);
+        setDialog({ kind: 'preview', entry, image });
+      } else {
+        try {
+          const text = await files.read(path);
+          setDialog({ kind: 'editor', entry, text });
+        } catch (error) {
+          if (!(error instanceof CrossError) || ![400, 413].includes(error.status)) throw error;
+          setDialog({ kind: 'preview', entry });
+        }
+      }
+    });
   }
 
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (!filename || /[/\\]/.test(filename)) {
-      setStatus('ファイル名には区切り文字を使えません');
-      return;
-    }
-    setBusy(true);
+  function updatePins(next: string[]) {
+    setPins(next);
+    try { localStorage.setItem('cross-files-pins', JSON.stringify(next)); }
+    catch { setStatus('お気に入りはこのセッションでのみ保持されます'); }
+  }
+
+  function pin() {
+    if (!current || current.type !== 'directory') return;
+    const path = join(directory, current.name);
+    updatePins(pinned ? pins.filter(item => item !== path) : [...pins, path]);
+  }
+
+  async function batch<T>(items: T[], operation: (item: T) => Promise<void>, label: string) {
+    let done = 0;
     try {
-      await files.write(fullPath(filename), content);
-      setDirty(false);
-      setStatus(`${filename} を保存しました`);
-      try {
-        setEntries(await listDirectory(directory));
-      } catch (error) {
-        setStatus(`保存しました。一覧を更新できません。 ${(error as Error).message}`);
+      for (const item of items) {
+        await operation(item);
+        done++;
       }
     } catch (error) {
-      setStatus(`保存できません。 ${(error as Error).message}`);
-    } finally {
-      setBusy(false);
+      if (!done) throw error;
+      setError(done + ' / ' + items.length + ' 件完了。' + errorMessage(error));
     }
+    setDialog(null);
+    setStatus(done + ' 件を' + label + 'しました');
+    await refresh();
   }
 
+  function upload(list: FileList) {
+    if (!list.length) return;
+    const items = Array.from(list);
+    void run(() => batch(items, file => files.upload(join(directory, file.name), file), 'アップロード'));
+  }
+
+  function paste() {
+    if (!clipboard || (clipboard.cut && clipboard.directory === directory)) return;
+    const { names, cut, directory: source } = clipboard;
+    const reserved = new Set(entries.map(entry => entry.name));
+    void run(() => batch(names, async name => {
+      const from = join(source, name);
+      const target = join(directory, name);
+      if (cut) {
+        await files.move(from, target);
+        const remaining = names.slice(names.indexOf(name) + 1);
+        setClipboard(remaining.length ? { ...clipboard, names: remaining } : null);
+      } else {
+        const extension = name.match(/\.[^.]+$/)?.[0] ?? '';
+        const base = name.slice(0, name.length - extension.length);
+        let candidate = name;
+        let number = 1;
+        while (reserved.has(candidate)) {
+          candidate = base + ' (' + number++ + ')' + extension;
+        }
+        await files.copy(from, join(directory, candidate));
+        reserved.add(candidate);
+      }
+    }, cut ? '移動' : 'コピー'));
+  }
+
+  function action(key: Action) {
+    if (busy) return;
+    setError('');
+    setStatus('');
+    if (key === 'open' && current) open(current);
+    if (key === 'newFile') setDialog({ kind: 'editor', text: '' });
+    if (key === 'newFolder') setDialog({ kind: 'newFolder' });
+    if (key === 'upload') uploadInput.current?.click();
+    if (key === 'pin') pin();
+    if (key === 'details') setDetails(!details);
+    if (key === 'rename' && current) setDialog({ kind: 'rename', entry: current });
+    if (key === 'delete' && selection.length) setDialog({ kind: 'delete', entries: selection });
+    if (key === 'download' && selection.length && selection.every(item => item.type === 'file')) {
+      void run(async () => {
+        for (const entry of selection) await download(join(directory, entry.name), entry.name);
+      });
+    }
+    if ((key === 'copy' || key === 'cut') && selection.length) {
+      setClipboard({ directory, names: selection.map(entry => entry.name), cut: key === 'cut' });
+      setStatus(selection.length + ' 件を' + (key === 'cut' ? '切り取り' : 'コピー') + 'ました');
+    }
+    if (key === 'paste') paste();
+  }
+
+  function submit(name: string, content: string) {
+    if (!dialog) return;
+    const path = join(directory, name);
+    void run(async () => {
+      if (dialog.kind === 'delete') {
+        await batch(dialog.entries, item => files.remove(join(directory, item.name)), '削除');
+        return;
+      }
+      if (dialog.kind === 'newFolder') await files.mkdir(path);
+      if (dialog.kind === 'rename') {
+        const from = join(directory, dialog.entry.name);
+        await files.move(from, path);
+        if (pins.some(item => item === from || item.startsWith(from + '/'))) {
+          updatePins(pins.map(item => item === from || item.startsWith(from + '/') ? path + item.slice(from.length) : item));
+        }
+      }
+      if (dialog.kind === 'editor') {
+        const original = dialog.entry?.name === name ? dialog.entry : undefined;
+        await files.write(path, content, { createOnly: !original, modified: original?.modified });
+      }
+      setDialog(null);
+      setStatus(name + ' を' + (dialog.kind === 'editor' ? '保存' : dialog.kind === 'rename' ? '変更' : '作成') + 'しました');
+      setQuery('');
+      setSelected(new Set([name]));
+      await refresh();
+    });
+  }
+
+  function context(event: MouseEvent, entry: Entry) {
+    event.preventDefault();
+    if (busy) return;
+    if (!selected.has(entry.name)) select(entry, false, false);
+    setPopup({ kind: 'actions', x: event.clientX, y: event.clientY, anchor: event.currentTarget.querySelector('button')! });
+  }
+
+  function travel(position: number) {
+    if (position >= 0 && position < history.length) navigate(history[position], position);
+  }
+
+  useEffect(() => {
+    function keydown(event: KeyboardEvent) {
+      if (busy || dialog || popup || event.isComposing) return;
+      const key = event.key.toLowerCase();
+      const ctrl = event.ctrlKey || event.metaKey;
+      const input = event.target instanceof HTMLInputElement && event.target.type !== 'checkbox';
+      if (ctrl && key === 'l') document.getElementById('edit-path')?.click();
+      else if (ctrl && key === 'f') document.getElementById('search')?.focus();
+      else if (input) return;
+      else if (ctrl && key === 'a') setSelected(new Set(visible.map(item => item.name)));
+      else if (ctrl && key === 'c') action('copy');
+      else if (ctrl && key === 'x') action('cut');
+      else if (ctrl && key === 'v') action('paste');
+      else if (ctrl && event.shiftKey && key === 'n') action('newFolder');
+      else if (key === 'f2') action('rename');
+      else if (key === 'f5') void run(refresh);
+      else if (key === 'delete') action('delete');
+      else if (key === 'escape') { clearSelection(); setPopup(null); }
+      else if (event.altKey && key === 'arrowleft') travel(index - 1);
+      else if (event.altKey && key === 'arrowright') travel(index + 1);
+      else if (event.altKey && key === 'arrowup' && directory) navigate(parent(directory));
+      else return;
+      event.preventDefault();
+    }
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  });
+
+  const total = selection.reduce((count, item) => count + (item.size ?? 0), 0);
   return (
-    <main className="mx-auto flex min-h-dvh max-w-[1440px] flex-col gap-4 p-4 sm:p-6 lg:px-10">
-      <header className="flex items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2.5 text-xl font-semibold tracking-tight">
-          <FolderOpen24Filled className="size-7 text-primary" />
-          Cross Files
-        </h1>
-        <Button variant="outline" disabled={busy} onClick={() => {
-          if (!canLeave()) return;
-          resetEditor();
-          setStatus('');
-          document.getElementById('filename')?.focus();
-        }}>
-          <Add20Regular /> 新規ファイル
-        </Button>
-      </header>
-      <form className="flex items-center gap-1 sm:gap-2" aria-label="フォルダー移動" onSubmit={event => {
-        event.preventDefault();
-        void navigate(pathInput);
-      }}>
-        <Button type="button" variant="ghost" size="icon" title="ホーム" aria-label="ホーム"
-          disabled={busy || !directory} onClick={() => navigate('')}>
-          <Home20Regular />
-        </Button>
-        <Button type="button" variant="ghost" size="icon" title="上へ" aria-label="上へ"
-          disabled={busy || !directory} onClick={() => navigate(directory.split('/').slice(0, -1).join('/'))}>
-          <ArrowUp20Regular />
-        </Button>
-        <div className="flex min-w-0 flex-1 items-center rounded-md border border-input bg-background pl-3 shadow-xs focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30">
-          <span className="text-sm font-medium text-muted-foreground">HOME /</span>
-          <Input id="directory" aria-label="フォルダー（HOMEからの相対パス）" placeholder="MyFiles"
-            className="h-[34px] flex-1 border-0 shadow-none focus-visible:ring-0"
-            disabled={busy} value={pathInput} onChange={event => setPathInput(event.target.value)} />
-        </div>
-        <Button type="submit" variant="outline" disabled={busy}>開く</Button>
-        <Button type="button" variant="ghost" size="icon" title="再読み込み" aria-label="再読み込み"
-          disabled={busy} onClick={() => navigate(directory)}>
-          <ArrowSync20Regular />
-        </Button>
-      </form>
-      <div className="grid flex-1 overflow-hidden rounded-xl border border-border bg-background shadow-xs md:grid-cols-[minmax(16rem,30%)_1fr]">
-        <section className="flex min-w-0 flex-col border-b border-border md:border-r md:border-b-0" aria-label="ファイル一覧">
-          <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-4">
-            <h2 className="truncate text-sm font-semibold" title={directory || 'HOME'}>{directory || 'HOME'}</h2>
-            <span className="shrink-0 text-xs text-muted-foreground">{entries.length} 件</span>
-          </div>
-          <ul className="max-h-64 overflow-y-auto p-2 md:max-h-none md:h-0 md:flex-1">
-            {entries.map(entry => (
-              <li key={entry.name}>
-                <Button variant="ghost" className="h-10 w-full justify-start px-2.5 font-normal aria-current:bg-accent aria-current:text-primary"
-                  disabled={busy} title={entry.name} aria-current={entry.type === 'file' && entry.name === filename}
-                  onClick={() => entry.type === 'directory' ? navigate(fullPath(entry.name)) : openFile(entry.name)}>
-                  {entry.type === 'directory' ? <Folder20Filled className="text-primary" /> : <DocumentText20Regular className="text-muted-foreground" />}
-                  <span className="truncate">{entry.name}</span>
-                  {entry.type === 'directory' && <ChevronRight16Regular className="ml-auto text-muted-foreground" />}
-                </Button>
-              </li>
-            ))}
-            {!busy && entries.length === 0 && !status && (
-              <li className="px-3 py-4 text-sm text-muted-foreground">フォルダーは空です</li>
-            )}
-          </ul>
-        </section>
-        <form className="flex min-w-0 flex-col" aria-label="テキストエディター" onSubmit={save}>
-          <div className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
-            <Input id="filename" aria-label="ファイル名" placeholder="ファイル名" required
-              className="flex-1 border-transparent px-1.5 text-base font-medium shadow-none hover:border-input"
-              value={filename} disabled={busy} onChange={event => {
-                setFilename(event.target.value);
-                setDirty(true);
-              }} />
-            {dirty && <span className="shrink-0 text-xs text-muted-foreground">未保存</span>}
-            <Button id="save" type="submit" disabled={busy}><Save20Regular /> 保存</Button>
-          </div>
-          <Textarea id="content" aria-label="テキスト（UTF-8）" spellCheck={false} placeholder="テキストを入力"
-            className="min-h-72 flex-1 resize-none rounded-none border-0 p-5 font-mono leading-6 shadow-none focus-visible:ring-0"
-            disabled={busy} value={content} onChange={event => {
-              setContent(event.target.value);
-              setDirty(true);
-            }} />
-        </form>
+    <main className="explorer" onDragOver={event => {
+      event.preventDefault();
+      if (!busy && !dialog && event.dataTransfer.types.includes('Files')) setDragging(true);
+    }} onDragLeave={event => {
+      if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false);
+    }} onDrop={event => {
+      event.preventDefault();
+      setDragging(false);
+      if (!busy && !dialog) upload(event.dataTransfer.files);
+    }}>
+      <Navigation directory={directory} query={query} setQuery={value => { clearSelection(); setQuery(value); }}
+        busy={busy} navigate={navigate} back={() => travel(index - 1)} forward={() => travel(index + 1)}
+        canBack={index > 0} canForward={index < history.length - 1} refresh={() => run(refresh)}
+        toggleSidebar={() => setSidebar(!sidebar)} />
+      <Toolbar selected={selection} pinned={pinned} clipboard={!!clipboard && !(clipboard.cut && clipboard.directory === directory)}
+        busy={busy} popup={popup} setPopup={setPopup} action={action} sort={sort} setSort={setSort}
+        grid={grid} setGrid={setGrid} details={details} />
+      <input type="file" multiple hidden ref={uploadInput} onChange={event => {
+        if (event.target.files) upload(event.target.files);
+        event.target.value = '';
+      }} />
+      <div className="workspace">
+        {sidebar && <Sidebar directory={directory} folders={folders} pins={pins} navigate={navigate}
+          close={() => setSidebar(false)} busy={busy} />}
+        <Listing key={directory} entries={visible} selected={selected} cut={cut} grid={grid} sort={sort}
+          setSort={setSort} select={select} selectAll={selectAll} clearSelection={clearSelection}
+          open={open} context={context} busy={busy} query={query} status={error} />
+        {details && current && <Details entry={current} pinned={pinned} directory={directory}
+          close={() => setDetails(false)} open={() => open(current)} pin={pin} />}
       </div>
-      <footer className="flex items-start justify-between gap-3 text-xs text-muted-foreground">
-        <p id="status" role="status" className="break-all">{status}</p>
-        <span>UTF-8</span>
+      <footer className="statusbar">
+        <span>{visible.length} 件</span>
+        {selection.length > 0 && <span>{selection.length} 件選択{total > 0 && ' · ' + size(total)}</span>}
+        <span role="status" className={error ? 'error' : ''} title={error || status}>
+          {busy ? '処理中…' : error || status}
+        </span>
       </footer>
+      {dragging && <div className="dropzone">ここにファイルをドロップしてアップロード</div>}
+      {dialog && <FileDialog state={dialog} directory={directory} busy={busy} error={error} close={() => {
+        setError('');
+        setDialog(null);
+      }} submit={submit} download={entry => run(() => download(join(directory, entry.name), entry.name))} />}
     </main>
   );
 }

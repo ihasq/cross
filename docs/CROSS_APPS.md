@@ -28,8 +28,15 @@ Pages は同じ配布物を `/dist/files/*` で公開し、`/cross.sh` にも同
 `http://files.localhost:32221` を起点に動作し、インストール時にネットワークから
 アプリを取得する必要はありません。
 
-ローカルでは `npm run dev --workspace @cross/files` で画面を確認できます。
-ネイティブ API の動作確認には Cross で配信する Files を使用します。
+Files は画面内でファイル一覧をスクロールでき、一覧とグリッドを切り替えられます。
+検索は現在のフォルダー内の名前を対象にします。右クリックで操作メニューを開き、
+ダブルクリックまたは Enter で項目を開きます。フォルダーはお気に入りに追加できます。
+Ctrl または Shift で複数選択し、Ctrl+C、Ctrl+X、Ctrl+V でコピー、切り取り、貼り付けを行います。
+F2 で名前変更、Delete で削除の確認、Ctrl+L でパス入力、Ctrl+F で検索に移動します。
+テキストはエディターで開き、Ctrl+S で保存します。画像はプレビューできます。
+ファイルを画面にドロップすると現在のフォルダーへアップロードします。
+
+検証には型検査と Node.js の HTTP テストを使用します。ブラウザによる検証は行いません。
 リポジトリの `cross.sh` と GitHub のタグ付きリリースはランタイムと SDK を同梱します。
 
 ## アプリを作成する
@@ -121,19 +128,29 @@ OPTIONS と実際の要求の両方に検証を適用し、拒否した要求で
 | --- | --- | --- |
 | `GET /`（実際のURLは `/api`） | なし | alias、権限、API version |
 | `GET /files?path=...` | root 相対パス | `{content}` またはディレクトリの `{entries}` |
-| `PUT /files?path=...` | `{content: string}` | UTF-8 ファイルを作成・置換 |
+| `GET /files?path=...&details=1` | ディレクトリ | `{entries}` にサイズと更新日時を追加 |
+| `PUT /files?path=...` | `{content: string, createOnly?: boolean, modified?: number}` | UTF-8 ファイルを作成・置換 |
+| `GET /files?path=...&binary=1` | 通常ファイル | バイナリをダウンロード |
+| `PUT /files?path=...&binary=1` | バイナリ | 新規ファイルとしてアップロード |
+| `POST /files` | `{operation: "copy" \| "move", path, destination}` | コピー・移動・名前変更 |
+| `DELETE /files` | `{path: string}` | 通常ファイルまたは空のフォルダーを削除 |
 | `POST /directories` | `{path: string}` | 1つのディレクトリを作成 |
 | `POST /stdio` | `{command, args?: string[], cwd?: string}` | `{id}` |
 | `GET /stdio/{id}?after=0` | 出力カーソル | events、next、truncated、running、exitCode、signal |
 | `POST /stdio/{id}/stdin` | `{data: string, end?: boolean}` | stdin に書き込み、end で EOF |
 | `DELETE /stdio/{id}` | `{}` | プロセスグループを停止しセッションを破棄 |
 
-書き込み要求は `Content-Type: application/json`、JSON オブジェクトが必須です。
-リクエストと読み取りファイルは1 MiB以下です（リクエストにはJSONの付加分を含みます）。
+JSON のリクエストには `Content-Type: application/json` と JSON オブジェクトが必須です。
+JSON のリクエストと読み取りテキストは1 MiB以下です（リクエストにはJSONの付加分を含みます）。
+バイナリの転送は1ファイルあたり128 MiB以下で、`Content-Type: application/octet-stream` を使用します。
 パスは HOME/権限 root 相対。絶対パス、隠しパス、`..`、NUL、バックスラッシュ、
 シンボリックリンクと特殊ファイルへのアクセスを拒否します。
 保存は同じディレクトリの一時ファイルを rename して行い、作成モードは0600です。
-ファイルの削除やバイナリ入出力の API は提供しません。
+`files.list(path, { details: true })` の `size` はバイト数（フォルダーは `null`）、`modified` は Unix 時刻のミリ秒です。
+`files.write` の `createOnly: true` は既存のファイルを保護し、`modified` は更新日時が一致する場合のみ保存します。
+アップロード、コピー、移動は既存の項目を上書きしません。移動は同じファイルシステム内で行います。
+隠し項目、シンボリックリンク、特殊ファイルを含むフォルダーのコピーと移動は拒否します。
+削除は元に戻せません。複数項目の操作は順番に実行し、失敗した時点で停止します。
 同じユーザーのローカルプログラムによる同時パス置換まで隔離する仕組みではありません。
 
 stdio の cwd は HOME 相対（省略で HOME）、shell は使用しません。

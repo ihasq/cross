@@ -28,6 +28,10 @@ Apps は `chronos` ユーザーとして動きます。信頼できるローカ�
 
 Apps の実装は `packages/` と `examples/` を編集し、生成された埋め込みコードを直接編集しない。
 
+**ブラウザによる検証を一切行わない。** 手動操作、ヘッドレス実行、ブラウザ自動化、スクリーンショット取得、PWA のインストール検証を含む。
+Playwright、Puppeteer、Chromium などのブラウザ検証用依存関係を追加・取得・使用しない。
+検証には型検査、静的検査、Node.js のテストと HTTP リクエストを使用する。
+
 ```bash
 npm ci
 npm test
@@ -42,5 +46,5 @@ git diff --check
 ```
 
 シェル変更には `bash -n cross.sh` と、利用可能なら `shellcheck -S error -x cross.sh tests/*.sh scripts/*.sh` も実行する。
-インストーラー本体を開発端末で実行しない。chroot 起動、再起動、PWA インストールは ChromeOS 実機で検証し、未実施なら明示する。
+インストーラー本体を開発端末で実行しない。chroot 起動、再起動は ChromeOS 実機で検証し、未実施なら明示する。
 無関係な既存変更を取り消さない。

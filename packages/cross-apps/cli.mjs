@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import * as fs from 'node:fs/promises';
+import { lstatSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,11 +17,15 @@ try {
     await fs.mkdir(path.join(state, 'run'), { recursive: true, mode: 0o700 });
     try { await fs.copyFile(path.join(location, 'AGENTS.md'), path.join(state, 'AGENTS.md'), fs.constants.COPYFILE_EXCL); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
-    let installed = true;
-    try { await fs.lstat(path.join(appsRoot, 'files')); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; installed = false; }
-    if (!installed) await fs.cp(path.join(location, 'files'), path.join(appsRoot, 'files'), { recursive: true, errorOnExist: true, force: false });
-    console.log(`Cross Apps: ${appsRoot}\nFiles: http://files.localhost:${PORT}`);
+    const bundled = path.join(location, 'files');
+    const installed = path.join(appsRoot, 'files');
+    let hasFiles = Boolean(lstatSync(installed, { throwIfNoEntry: false }));
+    if (!hasFiles && lstatSync(bundled, { throwIfNoEntry: false })) {
+      await fs.cp(bundled, installed, { recursive: true, errorOnExist: true, force: false });
+      hasFiles = true;
+    }
+    console.log(`Cross Apps: ${appsRoot}`);
+    if (hasFiles) console.log(`Files: http://files.localhost:${PORT}`);
   } else if (command === 'serve') {
     if (process.getuid?.() === 0) throw new Error('Run Cross Apps as chronos, not root');
     await fs.mkdir(path.join(state, 'run'), { recursive: true, mode: 0o700 });

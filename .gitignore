@@ -1,3 +1,4 @@
 node_modules/
-examples/files/dist/
+dist/
+.pages/
 coverage/

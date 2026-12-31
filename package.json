@@ -8,10 +8,11 @@
   ],
   "scripts": {
     "test": "node --test tests/apps/*.test.mjs",
-    "build:files": "npm run build --workspace @cross/files",
+    "build:files": "node scripts/build-pages.mjs",
+    "build:pages": "npm run build:files",
     "sync:installer": "node scripts/embed-apps.mjs",
     "check:installer": "node scripts/embed-apps.mjs --check",
-    "typecheck": "tsc --noEmit -p tests/apps/tsconfig.json"
+    "typecheck": "tsc --noEmit -p tests/apps/tsconfig.json && tsc --noEmit -p examples/files"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",

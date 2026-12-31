@@ -14,10 +14,29 @@ Cross Apps はローカルの PWA を Cross の CLI・ファイル操作へ接�
 | 実装エージェント向けガイド | `~/.cross/AGENTS.md`、新規プロジェクトの `AGENTS.md` |
 | サーバーログ | `/usr/local/cross/log/apps.log` |
 
+## Files のビルドと配布
+
+Files は Vite、React、shadcn/ui、Fluent UI System Icons を使用します。
+Cloudflare Pages のプロジェクト設定で、リポジトリのルートを起点に
+ビルドコマンドを `npm run build:pages`、出力ディレクトリを `.pages` に設定します。
+Node.js は 22.12 以上を使用し、開発依存もインストールします。
+Pages が設定する `CF_PAGES=1` のときだけ本番ビルドを実行します。
+
+Vite はリポジトリ直下の `dist/files/` に PWA を生成します。
+Pages は同じ配布物を `/dist/files/*` で公開し、`/cross.sh` にも同梱します。
+`/SHA256SUMS` はこのインストーラー用です。Files は
+`http://files.localhost:32221` を起点に動作し、インストール時にネットワークから
+アプリを取得する必要はありません。
+
+ローカルでは `npm run dev --workspace @cross/files` で画面を確認できます。
+ネイティブ API の動作確認には Cross で配信する Files を使用します。
+リポジトリの `cross.sh` と GitHub のタグ付きリリースはランタイムと SDK を同梱します。
+
 ## アプリを作成する
 
 更新した `cross.sh` を通常どおり検証して VT-2 から実行し、
-`Install optional Cross Apps? [y/N]:` で Yes を選ぶと、SDK と Files が導入されます。
+`Install optional Cross Apps? [y/N]:` で Yes を選ぶと、ランタイムと SDK が導入されます。
+Pages 版では Files も導入されます。
 既定は No で、Enter だけでも導入をスキップします。更新時にも毎回選択できます。
 No を選んだ更新では既存の Apps ランタイム・SDK・CLI ラッパーを削除し、
 32221 の Apps リスナーを起動しません。`~/.cross` 内のアプリ・データ・ガイドは保持します。
@@ -158,9 +177,8 @@ npm ci
 npm run check:installer
 npm test
 npm run typecheck
-CROSS_DEPLOY=0 npm run build:files
 ```
 
 テストは一時 HOME と一時ポートを使い、実ブラウザーを起動しません。
-PWA の生成物は Vite ビルドで検証します。ChromeOS の起動・停止の実機確認には
+テスト用の PWA で配布物の同梱と導入を検証します。ChromeOS の起動・停止の実機確認には
 `tests/chromeos-smoke.sh` を使います。

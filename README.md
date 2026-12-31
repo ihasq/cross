@@ -51,9 +51,10 @@ bash cross.sh
 
 The checksum must also be published through a trusted release channel. A hash
 downloaded only from the same potentially compromised origin is not an
-independent authenticity proof. Tagged repository releases attach GitHub OIDC
-build provenance; when GitHub CLI is available, verify the downloaded installer
-with `gh attestation verify cross.sh --repo <owner>/<repository>`.
+independent authenticity proof. Use the checksum for the exact distribution
+you downloaded. Tagged GitHub releases attach GitHub OIDC build provenance.
+Verify the GitHub release installer with
+`gh attestation verify cross.sh --repo <owner>/<repository>`.
 
 The installer displays an EULA and must run interactively from VT-2, not as
 root, from browser Crosh, or from inside Cross. It then offers Cross Apps and
@@ -88,7 +89,7 @@ Cross installs Alpine 3.24 packages with apk signature verification, including:
 - Common development headers and libraries
 - A limited Debian glibc runtime aid from experimental or unstable
 - An `xdg-open` bridge to the ChromeOS URL handler
-- Optionally, Cross Apps, the Files PWA, and the `vite-plugin-cross` SDK
+- Optionally, Cross Apps and the `vite-plugin-cross` SDK, plus Files in the Pages installer
 - Optionally, an Xpra HTML5 server, VLC GUI, and `xpra-cross` session manager
 
 The Alpine minirootfs SHA-256 digest is pinned in the reviewed installer.
@@ -122,11 +123,13 @@ all wrappers without uninstalling the environment.
 ### Optional Cross Apps
 
 Choose Yes at `Install optional Cross Apps? [y/N]:` during setup to install
-Cross Apps, Files, and the SDK. Pressing Enter selects No. When enabled, Cross
+Cross Apps and the SDK. Pressing Enter selects No. When enabled, Cross
 starts a local PWA server on **127.0.0.1:32221**. App bundles live in
 `~/.cross/apps/{alias}/` and open at `http://{alias}.localhost:32221`.
-The included Files app opens at **http://files.localhost:32221** and can be
-installed from Chrome as a PWA.
+The Cloudflare Pages installer includes the Files PWA for offline setup.
+Open **http://files.localhost:32221** to install it from Chrome. The repository
+and tagged GitHub installers include the runtime and SDK. All installers
+preserve an existing `~/.cross/apps/files` directory.
 
 When Apps are not selected, Cross starts without the Apps listener or SDK.
 Rerun the installer and choose Yes to enable it later; existing apps under

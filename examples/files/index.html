@@ -4,15 +4,9 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Cross Files</title>
-    <link rel="stylesheet" href="/src/style.css">
   </head>
   <body>
-    <header><span class="brand">Cross</span><h1>Files</h1><p>ホームディレクトリのファイルを開いて編集します。</p></header>
-    <main>
-      <form id="navigate"><label for="directory">フォルダー（HOMEからの相対パス）</label><div class="row"><input id="directory" value="" placeholder="MyFiles"><button>開く</button><button type="button" id="parent">上へ</button></div></form>
-      <p id="status" role="status" aria-live="polite">接続中…</p>
-      <div class="panes"><section aria-label="ファイル一覧"><ul id="entries"></ul></section><section aria-label="テキストエディター"><form id="editor"><label for="filename">ファイル名</label><input id="filename" placeholder="notes.txt" required><label for="content">テキスト（UTF-8）</label><textarea id="content" rows="18"></textarea><button id="save">保存</button></form></section></div>
-    </main>
-    <script type="module" src="/src/main.js"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

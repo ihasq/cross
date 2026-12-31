@@ -22,7 +22,6 @@ jobs:
           npm run check:installer
           npm test
           npm run typecheck
-          CROSS_DEPLOY=0 npm run build:files
       - name: Syntax and policy checks
         run: |
           bash tests/static.sh

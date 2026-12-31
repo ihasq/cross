@@ -11,10 +11,12 @@ cross_bin="${CROSS_PREFIX:-/usr/local/cross}/bin/cross"
 "$cross_bin" doctor
 if "$cross_bin" test -f /etc/cross-apps-enabled; then
   "$cross_bin" cross-apps --help >/dev/null
-  "$cross_bin" curl --fail --silent --resolve files.localhost:32221:127.0.0.1 \
-    http://files.localhost:32221/ >/dev/null
-  "$cross_bin" curl --fail --silent -H 'Origin: http://files.localhost:32221' \
-    http://127.0.0.1:32221/api | grep -q '"alias":"files"'
+  if [[ -d "$HOME/.cross/apps/files" ]] || "$cross_bin" test -d /usr/local/lib/cross-apps/files; then
+    "$cross_bin" curl --fail --silent --resolve files.localhost:32221:127.0.0.1 \
+      http://files.localhost:32221/ >/dev/null
+    "$cross_bin" curl --fail --silent -H 'Origin: http://files.localhost:32221' \
+      http://127.0.0.1:32221/api | grep -q '"alias":"files"'
+  fi
   [[ "$("$cross_bin" curl --silent -o /dev/null -w '%{http_code}' \
     http://127.0.0.1:32221/api)" == 403 ]]
 else
